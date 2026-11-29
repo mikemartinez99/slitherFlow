@@ -22,7 +22,8 @@ The tests don't need Snakemake or rsvg-convert. They check that:
 - the right end station is picked;
 - nothing overlaps;
 - bad specs fail with a useful message;
-- `--scan` follows each pattern it claims to, using the small made-up workflow in `tests/data/scan_project`.
+- `--scan` follows each pattern it claims to, using the small made-up workflow in `tests/data/scan_project`;
+- the dark and auto themes only change colours, and the live preview redraws on save and reports bad specs.
 
 If you change how maps are drawn on purpose, re-render the examples (see [Rebuild the examples](examples.md#rebuild-the-examples)), look at the new images, and commit them along with your change. The same tests run on GitHub for every push, on Linux, macOS and Windows, with Python 3.9 and 3.14.
 
@@ -47,10 +48,12 @@ The code lives in the `slitherflow/` package, one file per job:
 | `rulegraph.py` | Runs `snakemake --rulegraph` in a project |
 | `scan.py` | `--scan`: builds the rule graph by reading Snakefiles and `.smk` files |
 | `draft.py` | Turns a rule graph into a starter YAML spec (trunk, lines, branches, end station) |
-| `render.py` | Lays out a spec and draws it as SVG |
+| `render.py` | Lays out a spec and draws it as SVG. Its docstring lists the layout and drawing steps, in order |
+| `maps.py` | `draw()`: loads a spec, renders it and checks it for overlaps; shared by the commands and Python |
+| `preview.py` | `slitherflow preview`: the live preview server and its page |
 | `canvas.py` | SVG drawing helpers, which also record what was drawn where |
 | `overlaps.py` | The overlap check |
-| `style.py` | Colour palettes, sizes and spacing |
+| `style.py` | Colour palettes, themes, sizes and spacing |
 
 ## A note on AI
 

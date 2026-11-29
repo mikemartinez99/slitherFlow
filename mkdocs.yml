@@ -65,6 +65,7 @@ nav:
   - Guide:
       - Customizing your map: guide/customizing.md
       - Layout tips: guide/layout.md
+      - Python and notebooks: guide/python.md
       - How the first draft is built: guide/how-it-works.md
   - Reference:
       - Commands: reference/cli.md

@@ -8,6 +8,15 @@ slitherflow render my-pipeline_subway.yaml --png --pdf
 
 The examples below take pieces of the miRNA-seq draft and improve them. For every option, see the [spec reference](../reference/spec.md).
 
+!!! tip "Edit with a live preview"
+    Instead of re-rendering after every change, open a live view of the map:
+
+    ```shell
+    slitherflow preview my-pipeline_subway.yaml
+    ```
+
+    It opens in your browser and redraws every time you save the YAML. It lists any overlaps, or the error in the spec if there is one. Point at the map to read off the `x` and `row` there, and click to copy `x: <number>`, ready to paste into a station. Press Ctrl-C in the terminal to stop it.
+
 ## Rename steps and add tools
 
 Every station has a `name` and a `tool`. The tool is shown in smaller grey text under the name.
@@ -96,6 +105,43 @@ Set `color` on a line to give just that line its own colour:
     name: "Alignment"
     color: "#0072B2"
 ```
+
+## Dark mode
+
+Pick a theme for everything that isn't a line (the background, stations, labels and icons):
+
+```yaml
+theme: dark
+```
+
+or set it on the command line, which wins over the spec:
+
+```shell
+slitherflow render my-pipeline_subway.yaml --theme dark --png
+```
+
+=== "light (default)"
+
+    ![CUT&RUN map, light theme](../examples/cutrun/cutrun.png)
+
+=== "dark"
+
+    ![CUT&RUN map, dark theme](../examples/themes/cutrun_dark.png)
+
+| Theme | What it does |
+|---|---|
+| `light` | Dark text on white. The default. |
+| `dark` | Light text on GitHub's dark background. PNG and PDF come out dark too. |
+| `auto` | Follows the viewer's light or dark setting, in a browser or on GitHub. Only the SVG can switch; PNG and PDF come out light. |
+
+Use `auto` for a map in a README or on a website, so it matches the page around it. On GitHub, show the SVG rather than the PNG:
+
+```markdown
+![My pipeline](docs/my-pipeline_subway.svg)
+```
+
+!!! note
+    The last colour in the default `okabe-ito` palette is black, which doesn't show up on a dark background. On a dark map with eight or more lines, give that line its own `color`, or pick another [palette](#change-colours).
 
 ## Branches
 

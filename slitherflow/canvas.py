@@ -2,17 +2,23 @@
 import math
 from xml.sax.saxutils import escape
 
-from .style import ICON_H, ICON_W, text_width
+from .style import ICON_H, ICON_W, THEME_ROLES, THEMES, text_width
 
 
 class Canvas:
-    """Collects SVG elements and remembers what was drawn where, for extents and overlap checks."""
+    """Collects SVG elements and remembers what was drawn where, for extents and overlap checks.
 
-    def __init__(self, style):
+    Colours that change with the theme are named by role ("background", "ink", "muted", "faint", "rule"; see
+    style.THEMES) and looked up in the style. With auto_dark, each such colour also gets a class
+    (`fill-ink`, `stroke-background`, ...), which the dark-mode stylesheet in `document()` recolours."""
+
+    def __init__(self, style, auto_dark=False):
         self.s = style
+        self.auto_dark = auto_dark
         self.out = []
         self.texts, self.icons, self.lines, self.stations = [], [], [], []
         self.terminus = None      # desc of the terminus pill, if the map has one
+        self.trunk_y = None       # y of row 0, so tools such as the preview can turn a y back into a row
         self.xmin = self.ymin = math.inf
         self.xmax = self.ymax = -math.inf
 
@@ -20,7 +26,27 @@ class Canvas:
         self.xmin, self.ymin = min(self.xmin, x0), min(self.ymin, y0)
         self.xmax, self.ymax = max(self.xmax, x1), max(self.ymax, y1)
 
-    def text(self, x, y, s, size=15, bold=False, fill=None, anchor="middle", desc=None, track=True):
+    def themed(self, fill=None, stroke=None):
+        """The class attribute for an element whose fill and/or stroke are theme roles: empty unless auto_dark."""
+        if not self.auto_dark:
+            return ""
+        names = ([f"fill-{fill}"] if fill else []) + ([f"stroke-{stroke}"] if stroke else [])
+        return f' class="{" ".join(names)}"'
+
+    def document(self, width, height):
+        """The finished SVG: a background, then everything drawn, in order."""
+        head = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.0f} {height:.0f}" '
+                f'width="{width:.0f}" height="{height:.0f}">']
+        if self.auto_dark:
+            dark = THEMES["dark"]
+            rules = " ".join(f".fill-{r} {{ fill: {dark[r]} }} .stroke-{r} {{ stroke: {dark[r]} }}" for r in THEME_ROLES)
+            head.append(f"<style>@media (prefers-color-scheme: dark) {{ {rules} }}</style>")
+        head.append(f'<rect width="{width:.0f}" height="{height:.0f}" fill="{self.s["background"]}"'
+                    f'{self.themed(fill="background")}/>')
+        return "\n".join(head + self.out + ["</svg>"])
+
+    def text(self, x, y, s, size=15, bold=False, fill="ink", anchor="middle", desc=None, track=True):
+        """fill is a theme role (default "ink") or a fixed colour."""
         if s is None or s == "":
             return
         s = str(s)
@@ -30,18 +56,21 @@ class Canvas:
         if track:
             self.texts.append((box, desc or s))
             self._extend(*box)
+        role = fill if fill in THEME_ROLES else None
+        colour = self.s[role] if role else fill
         self.out.append(f'<text x="{x:.1f}" y="{y:.1f}" font-family="{self.s["font"]}" font-size="{size}" '
-                        f'font-weight="{"700" if bold else "400"}" fill="{fill or self.s["ink"]}" '
-                        f'text-anchor="{anchor}">{escape(s)}</text>')
+                        f'font-weight="{"700" if bold else "400"}" fill="{colour}" '
+                        f'text-anchor="{anchor}"{self.themed(fill=role)}>{escape(s)}</text>')
 
     def polyline(self, pts, color, desc, dashed=False, casing=False, radius=None, casing_skip=0, casing_pts=None):
         r = self.s["corner"] if radius is None else radius
         d = rounded_path(pts, r)
         lw = self.s["line_width"]
         cpts = casing_pts if casing_pts is not None else pts[casing_skip:]
-        if casing and len(cpts) >= 2:  # white halo so crossings read as a bridge
-            self.out.append(f'<path d="{rounded_path(cpts, r)}" fill="none" stroke="#ffffff" stroke-width="{lw + 8}" '
-                            f'stroke-linecap="round" stroke-linejoin="round"/>')
+        if casing and len(cpts) >= 2:  # a halo in the background colour, so crossings read as a bridge
+            self.out.append(f'<path d="{rounded_path(cpts, r)}" fill="none" stroke="{self.s["background"]}" '
+                            f'stroke-width="{lw + 8}" stroke-linecap="round" stroke-linejoin="round"'
+                            f'{self.themed(stroke="background")}/>')
         da = f' stroke-dasharray="{self.s["dash"]}"' if dashed else ""
         self.out.append(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{lw}" '
                         f'stroke-linecap="round" stroke-linejoin="round"{da}/>')
@@ -52,34 +81,47 @@ class Canvas:
     def station(self, x, y, members, optional=False, desc=""):
         r = self.s["station_radius"]
         da = ' stroke-dasharray="4 3"' if optional else ""
-        self.out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="#ffffff" stroke="{self.s["ink"]}" '
-                        f'stroke-width="3.2"{da}/>')
+        self.out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="{self.s["background"]}" '
+                        f'stroke="{self.s["ink"]}" stroke-width="3.2"{da}{self.themed("background", "ink")}/>')
         self.stations.append(((x - r, y - r, x + r, y + r), set(members), desc))
 
     def pill(self, x, y1, y2, members, w=26, desc=""):
         self.out.append(f'<rect x="{x - w / 2:.1f}" y="{y1 - w / 2:.1f}" width="{w}" height="{y2 - y1 + w:.1f}" '
-                        f'rx="{w / 2}" fill="#ffffff" stroke="{self.s["ink"]}" stroke-width="3.2"/>')
+                        f'rx="{w / 2}" fill="{self.s["background"]}" stroke="{self.s["ink"]}" stroke-width="3.2"'
+                        f'{self.themed("background", "ink")}/>')
         self.stations.append(((x - w / 2, y1 - w / 2, x + w / 2, y2 + w / 2), set(members), desc))
         self._extend(x - w / 2, y1 - w / 2, x + w / 2, y2 + w / 2)
 
     def file_icon(self, cx, cy, tag, color, desc):
         w, h, f = ICON_W, ICON_H, 13
         x, y = cx - w / 2, cy - h / 2
-        ink = self.s["ink"]
+        bg, ink = self.s["background"], self.s["ink"]
         self.out.append(f'<path d="M{x:.1f},{y:.1f} H{x + w - f:.1f} L{x + w:.1f},{y + f:.1f} V{y + h:.1f} H{x:.1f} Z" '
-                        f'fill="#ffffff" stroke="{ink}" stroke-width="2.2" stroke-linejoin="round"/>')
+                        f'fill="{bg}" stroke="{ink}" stroke-width="2.2" stroke-linejoin="round"'
+                        f'{self.themed("background", "ink")}/>')
         self.out.append(f'<path d="M{x + w - f:.1f},{y:.1f} V{y + f:.1f} H{x + w:.1f}" fill="none" stroke="{ink}" '
-                        f'stroke-width="2.2" stroke-linejoin="round"/>')
+                        f'stroke-width="2.2" stroke-linejoin="round"{self.themed(stroke="ink")}/>')
         tag_w = max(w + 10, text_width(tag, 11, True) + 10)
         self.out.append(f'<rect x="{cx - tag_w / 2:.1f}" y="{cy - 2:.1f}" width="{tag_w:.1f}" height="18" rx="3" fill="{color}"/>')
-        self.text(cx, cy + 12, tag, 11, True, "#ffffff", track=False)
+        self.text(cx, cy + 12, tag, 11, True, "#ffffff", track=False)    # white on the coloured tag, in any theme
         box = (cx - tag_w / 2, y, cx + tag_w / 2, y + h)
         self.icons.append((box, desc))
         self._extend(*box)
 
     def connector(self, x1, y1, x2, y2):
         self.out.append(f'<path d="M{x1:.1f},{y1:.1f} L{x2:.1f},{y2:.1f}" fill="none" stroke="{self.s["faint"]}" '
-                        f'stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>')
+                        f'stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"{self.themed(stroke="faint")}/>')
+
+    def rule(self, x1, x2, y):
+        """The horizontal line above the legend."""
+        self.out.append(f'<line x1="{x1}" y1="{y:.1f}" x2="{x2:.1f}" y2="{y:.1f}" stroke="{self.s["rule"]}" '
+                        f'stroke-width="1.5"{self.themed(stroke="rule")}/>')
+
+    def legend_station(self, cx, cy, optional=False):
+        """The station symbol in the legend (dashed for "Optional step")."""
+        da = ' stroke-dasharray="4 3"' if optional else ""
+        self.out.append(f'<circle cx="{cx}" cy="{cy:.1f}" r="9" fill="{self.s["background"]}" stroke="{self.s["ink"]}" '
+                        f'stroke-width="3"{da}{self.themed("background", "ink")}/>')
 
 
 def rounded_path(pts, r):

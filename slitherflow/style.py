@@ -32,9 +32,34 @@ def palette_colours(choice):
         return [c.strip() for c in choice]
     sys.exit('palette must be a palette name or a non-empty list of colours, e.g. ["#4477AA", "#EE6677"]')
 
+# The colours of everything that isn't a line, by role:
+#   background   the page, the inside of stations and file icons, and the "bridge" casing where lines cross
+#   ink          station outlines, station names and titles
+#   muted        tool text, sublabels and output labels
+#   faint        the dotted connectors to output icons
+#   rule         the line above the legend
+# A spec picks a theme with `theme: light | dark | auto`. `auto` draws in light colours, plus a stylesheet that
+# switches to the dark ones when the viewer's system (or GitHub) is in dark mode.
+THEMES = {
+    "light": {"background": "#ffffff", "ink": "#1f2328", "muted": "#59636e", "faint": "#8c959f", "rule": "#d0d7de"},
+    "dark": {"background": "#0d1117", "ink": "#e6edf3", "muted": "#9198a1", "faint": "#6e7681", "rule": "#3d444d"},
+}
+THEME_CHOICES = ["light", "dark", "auto"]
+DEFAULT_THEME = "light"
+THEME_ROLES = list(THEMES["light"])
+
+
+def theme_colours(choice):
+    """The colours for a spec's `theme:` value (None means the default). `auto` starts from the light ones."""
+    choice = DEFAULT_THEME if choice is None else str(choice).lower()
+    if choice not in THEME_CHOICES:
+        sys.exit(f"theme '{choice}' is not one of: {', '.join(THEME_CHOICES)}")
+    return THEMES["light" if choice == "auto" else choice]
+
+
 STYLE = {
     "font": "'Helvetica Neue', Helvetica, Arial, sans-serif",
-    "ink": "#1f2328", "muted": "#59636e", "faint": "#8c959f", "rule": "#d0d7de",
+    **THEMES["light"],
     "line_width": 7,        # width of every line
     "gap": 10,              # spacing between parallel lines on the trunk
     "spacing": 170,         # distance between trunk stations
