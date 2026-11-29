@@ -111,4 +111,4 @@ AI tools were used to help structure and write the code in this repository. All 
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE)
