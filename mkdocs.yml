@@ -4,7 +4,7 @@ site_url: https://mikemartinez99.github.io/slitherFlow/
 repo_url: https://github.com/mikemartinez99/slitherFlow
 repo_name: mikemartinez99/slitherFlow
 edit_uri: edit/main/docs/
-copyright: MIT License
+copyright: <a href="https://github.com/mikemartinez99/slitherFlow/blob/main/LICENSE">MIT License</a>
 
 theme:
   name: material

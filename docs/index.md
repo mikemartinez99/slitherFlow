@@ -41,14 +41,33 @@ slitherFlow turns a Snakemake pipeline into a subway-map figure, in the style of
 
     With fully editable vector text.
 
+- **Draws light or dark maps**
+
+    ---
+
+    Or an SVG that [follows the viewer's setting](guide/customizing.md#dark-mode), for READMEs and websites.
+
+- **Previews as you edit**
+
+    ---
+
+    A [live view](reference/cli.md#live-preview-preview) in your browser that redraws every time you save the YAML.
+
+- **Works from Python**
+
+    ---
+
+    [Draw maps in a notebook](guide/python.md) and see them inline.
+
 </div>
 
-## In three commands
+## In four commands
 
 ```shell
 pixi global install -c conda-forge -c bioconda --git https://github.com/mikemartinez99/slitherFlow.git --expose slitherflow
 slitherflow auto /path/to/my-pipeline --png        # draft a map
-slitherflow render my-pipeline_subway.yaml --png   # re-draw after editing the YAML
+slitherflow preview my-pipeline_subway.yaml        # edit the YAML with a live view in your browser
+slitherflow render my-pipeline_subway.yaml --png   # draw the final map
 ```
 
 No pixi? See [Installation](installation.md) for installing with pip.
@@ -59,8 +78,10 @@ No pixi? See [Installation](installation.md) for installing with pip.
 
 - **[Installation](installation.md)**: install slitherFlow and the optional tools it uses.
 - **[Quick start](quickstart.md)**: draw your first map, or try the bundled example.
-- **[Customizing your map](guide/customizing.md)**: rename steps, add tools and outputs, connect lines, change colours.
+- **[Customizing your map](guide/customizing.md)**: rename steps, add tools and outputs, connect lines, change colours, switch to dark mode.
+- **[Python and notebooks](guide/python.md)**: draw and tweak maps from Python or Jupyter.
+- **[Commands](reference/cli.md)**: every command and option, including the live preview.
 - **[Spec reference](reference/spec.md)**: every option the YAML file accepts.
-- **[Citing slitherFlow](citing.md)**: how to cite it, and who helped build it.
+- **[Citing slitherFlow](citing.md)**: how to cite it, who helped build it, and its license.
 
 </div>
