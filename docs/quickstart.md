@@ -28,6 +28,12 @@ Then edit the YAML and re-draw it. See [Customizing your map](guide/customizing.
 slitherflow render my-pipeline_subway.yaml --png --pdf
 ```
 
+To see each change as you make it, open a live preview in your browser instead. It redraws every time you save the YAML:
+
+```shell
+slitherflow preview my-pipeline_subway.yaml
+```
+
 !!! note "Your edits are safe"
     Running `auto` again won't overwrite your edits. It only writes a new draft if the YAML file doesn't exist yet, or if you pass `--overwrite-spec`.
 

@@ -58,6 +58,7 @@ footnote: "One line of explanation under the legend."
 | `terminus` | The end station (see [below](#terminus)) |
 | `footnote` | One line of explanation under the legend |
 | `palette` | Line colours: a palette name such as `tol-bright`, or a list of colours (see [below](#colour-palettes)) |
+| `theme` | `light` (default), `dark`, or `auto` to follow the viewer's light/dark setting (see [below](#themes)) |
 | `style` | Overrides for the default look (see [below](#style)) |
 
 ## Trunk
@@ -119,6 +120,19 @@ Anything under `style` overrides these defaults:
 | `corner` | `22` | Corner radius of 90° bends |
 | `dash` | `16 9` | Dash pattern for optional lines |
 | `margin` | `48` | Space around the map |
+| `background`, `ink`, `muted`, `faint`, `rule` | the [theme](#themes)'s | Colours of the page, outlines and names, tool text, output connectors, and the line above the legend |
+
+## Themes
+
+`theme:` sets the colours of everything except the lines:
+
+| Theme | Background | Text and outlines | Notes |
+|---|---|---|---|
+| `light` | <span style="color:#d0d7de">■</span> `#ffffff` | <span style="color:#1f2328">■</span> `#1f2328` | **Default** |
+| `dark` | <span style="color:#0d1117">■</span> `#0d1117` | <span style="color:#e6edf3">■</span> `#e6edf3` | Written straight into the file, so PNG and PDF are dark too |
+| `auto` | light, or dark when the viewer is in dark mode | | The SVG carries both sets of colours and switches by itself, in a browser or on GitHub. PNG and PDF come out light |
+
+Colours under `style:` win over the theme's, e.g. `style: {ink: "#000000"}`.
 
 ## Colour palettes
 

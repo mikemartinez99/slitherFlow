@@ -23,7 +23,8 @@ import math
 import sys
 
 from .canvas import Canvas, trim_path, two_lines, wrap_words
-from .style import FEED_LANE, ICON_H, ICON_W, LABEL_OFFSET, STYLE, TOOL_OFFSET, palette_colours, text_width
+from .style import (FEED_LANE, ICON_H, ICON_W, LABEL_OFFSET, STYLE, TOOL_OFFSET, palette_colours, text_width,
+                    theme_colours)
 
 
 def render(spec):
@@ -61,13 +62,6 @@ def terminus_tracks(group, single):
     return {lid: ((len(group) - 1) / 2 - i) * 12 for i, lid in enumerate(group)}
 
 
-def svg_document(width, height, elements):
-    """Wrap the drawn elements in an <svg> element with a white background."""
-    head = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.0f} {height:.0f}" '
-            f'width="{width:.0f}" height="{height:.0f}">', f'<rect width="{width:.0f}" height="{height:.0f}" fill="#ffffff"/>']
-    return "\n".join(head + elements + ["</svg>"])
-
-
 class SubwayMap:
     """One map being laid out and drawn. The module docstring lists the steps, in the order they run.
 
@@ -84,8 +78,9 @@ class SubwayMap:
 
     def __init__(self, spec):
         self.spec = spec
-        self.style = dict(STYLE, **(spec.get("style") or {}))
-        self.cv = Canvas(self.style)
+        theme = spec.get("theme")
+        self.style = {**STYLE, **theme_colours(theme), **(spec.get("style") or {})}   # later ones win
+        self.cv = Canvas(self.style, auto_dark=str(theme).lower() == "auto")
         self.lines = spec.get("lines") or {}        # line id -> line
         self.trunk = spec.get("trunk") or {}
         self.trunk_stations = self.trunk.get("stations") or []
@@ -112,7 +107,7 @@ class SubwayMap:
         self.draw_outputs()
         width = self.spec.get("width") or max(self.cv.xmax + self.style["margin"], 900)   # measured before the legend
         height = self.draw_legend(width)
-        return svg_document(width, height, self.cv.out)
+        return self.cv.document(width, height)
 
     # ==== Layout ====================================================================================================
 
@@ -178,7 +173,7 @@ class SubwayMap:
         y0 = max(250, 160 - min_row * s["row_height"])
         if self.spec.get("title") is None:
             y0 -= 60
-        self.trunk_y = y0
+        self.trunk_y = self.cv.trunk_y = y0
         n = max(len(self.trunk_lines), 1)
         self.trunk_line_y = {lid: y0 + (k - (n - 1) / 2) * s["gap"] for k, lid in enumerate(self.trunk_lines)}
         self.trunk_top = y0 - (n - 1) / 2 * s["gap"]
@@ -471,7 +466,7 @@ class SubwayMap:
         if self.spec.get("title"):
             self.cv.text(s["margin"], 56, self.spec["title"], 30, True, anchor="start")
         if self.spec.get("subtitle"):
-            self.cv.text(s["margin"], 84, self.spec["subtitle"], 15, fill=s["muted"], anchor="start")
+            self.cv.text(s["margin"], 84, self.spec["subtitle"], 15, fill="muted", anchor="start")
 
     def draw_lines(self):
         """Plain side lines first, then the trunk lines (bottom one first), then the lines that join a station, and
@@ -492,14 +487,14 @@ class SubwayMap:
 
     def _draw_label(self, x, y, st, above):
         """A station's bold name with its tool text under it, above or below the point (x, y)."""
-        name, tool, muted = st["name"], tool_text(st), self.style["muted"]
+        name, tool = st["name"], tool_text(st)
         desc = f"label '{name}'"
         if above:
             self.cv.text(x, y - LABEL_OFFSET, name, 15, True, desc=desc)
-            self.cv.text(x, y - LABEL_OFFSET + TOOL_OFFSET, tool, 12.5, fill=muted, desc=desc)
+            self.cv.text(x, y - LABEL_OFFSET + TOOL_OFFSET, tool, 12.5, fill="muted", desc=desc)
         else:
             self.cv.text(x, y + LABEL_OFFSET + 2, name, 15, True, desc=desc)
-            self.cv.text(x, y + LABEL_OFFSET + 2 + TOOL_OFFSET, tool, 12.5, fill=muted, desc=desc)
+            self.cv.text(x, y + LABEL_OFFSET + 2 + TOOL_OFFSET, tool, 12.5, fill="muted", desc=desc)
 
     def draw_trunk_stations(self):
         """Trunk stations are pills spanning all the trunk lines."""
@@ -564,8 +559,8 @@ class SubwayMap:
         self.cv.pill(tx, ty - half, ty + half, self.lines_into_terminus, w=w, desc=f"station '{term['name']}'")
         self.cv.terminus = f"station '{term['name']}'"
         self.cv.text(tx + w / 2 + 13, ty - 4, term["name"], 17, True, anchor="start", desc=desc)
-        self.cv.text(tx + w / 2 + 13, ty + 15, term.get("sublabel", ""), 12.5, fill=self.style["muted"],
-                     anchor="start", desc=desc)
+        self.cv.text(tx + w / 2 + 13, ty + 15, term.get("sublabel", ""), 12.5, fill="muted", anchor="start",
+                     desc=desc)
 
     def draw_input(self):
         """The input file icon at the start of the trunk, labelled above it (or underneath, if a side line leaves
@@ -580,7 +575,7 @@ class SubwayMap:
         else:
             label_y, sublabel_y = y - 58, y - 42
         self.cv.text(x, label_y, inp.get("label", "Input"), 15, True, desc="input label")
-        self.cv.text(x, sublabel_y, inp.get("sublabel", ""), 12.5, fill=self.style["muted"], desc="input label")
+        self.cv.text(x, sublabel_y, inp.get("sublabel", ""), 12.5, fill="muted", desc="input label")
 
     def draw_outputs(self):
         """File icons for each station's `outputs`, on the side away from its label."""
@@ -629,20 +624,19 @@ class SubwayMap:
         if dist > edge + t_icon:
             self.cv.connector(sx + ux * edge, sy + uy * edge, ix - ux * t_icon, iy - uy * t_icon)
         self.cv.file_icon(ix, iy, o.get("file", "OUT"), o.get("color", color), f"output icon '{o.get('file')}'")
-        muted, desc = self.style["muted"], f"output label '{o.get('label')}'"
+        desc = f"output label '{o.get('label')}'"
         for k, part in enumerate(two_lines(o.get("label", ""))):
             if side == "left":
-                self.cv.text(ix - ICON_W / 2 - 11, iy + 4 + 16 * k, part, 12.5, fill=muted, anchor="end", desc=desc)
+                self.cv.text(ix - ICON_W / 2 - 11, iy + 4 + 16 * k, part, 12.5, fill="muted", anchor="end", desc=desc)
             else:
-                self.cv.text(ix + ICON_W / 2 + 11, iy - 4 + 16 * k, part, 12.5, fill=muted, anchor="start", desc=desc)
+                self.cv.text(ix + ICON_W / 2 + 11, iy - 4 + 16 * k, part, 12.5, fill="muted", anchor="start", desc=desc)
 
     def draw_legend(self, width):
         """A rule under the map, one legend entry per line (wrapping onto more rows if needed), the station
         symbols, and the footnote. Returns the map's height."""
         s, cv, m = self.style, self.cv, self.style["margin"]
         ly = cv.ymax + 62
-        cv.out.append(f'<line x1="{m}" y1="{ly - 36:.1f}" x2="{width - m:.1f}" y2="{ly - 36:.1f}" stroke="{s["rule"]}" '
-                      f'stroke-width="1.5"/>')
+        cv.rule(m, width - m, ly - 36)
         lx = m
         for kind, color, opt, name in self._legend_items():
             w_item = (58 if kind == "line" else 27) + text_width(name, 14) + 30
@@ -654,15 +648,13 @@ class SubwayMap:
                               f'stroke-width="{s["line_width"]}" stroke-linecap="round"{da}/>')
                 cv.text(lx + 58, ly + 5, name, 14, anchor="start", track=False)
             else:
-                da = ' stroke-dasharray="4 3"' if opt else ""
-                cv.out.append(f'<circle cx="{lx + 10}" cy="{ly:.1f}" r="9" fill="#ffffff" stroke="{s["ink"]}" '
-                              f'stroke-width="3"{da}/>')
+                cv.legend_station(lx + 10, ly, opt)
                 cv.text(lx + 27, ly + 5, name, 14, anchor="start", track=False)
             lx += w_item
         fy = ly + 34
         if self.spec.get("footnote"):
             for line in wrap_words(self.spec["footnote"], int((width - 2 * m) / (12.5 * 0.53))):
-                cv.text(m, fy, line, 12.5, fill=s["muted"], anchor="start", track=False)
+                cv.text(m, fy, line, 12.5, fill="muted", anchor="start", track=False)
                 fy += 18
         return self.spec.get("height") or fy + 12
 

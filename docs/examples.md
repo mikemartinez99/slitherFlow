@@ -44,6 +44,13 @@ for p in okabe-ito tol-bright tol-vibrant tol-muted ibm tab10; do
 done
 ```
 
+The [dark mode](guide/customizing.md#dark-mode) examples are the finished CUT&RUN map in the other themes:
+
+```shell
+slitherflow render examples/cutrun/cutrun.yaml -o examples/themes/cutrun_dark.svg --theme dark --png
+slitherflow render examples/cutrun/cutrun.yaml -o examples/themes/cutrun_auto.svg --theme auto
+```
+
 `examples/mirnaseq/rulegraph_scan.dot` is the graph `--scan` found for the miRNA-seq pipeline, which the finished map started from. Pass it to `--rulegraph` the same way to see that draft.
 
 When you use `--rulegraph`, the project name is only used for the map's title.
