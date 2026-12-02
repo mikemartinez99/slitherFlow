@@ -20,11 +20,13 @@ Add `orientation: portrait` to the spec, or pass `--portrait` to `render`, `auto
 - A negative `row` is still "above" the trunk, which is now to its left. Labels sit beside stations instead of above or below them.
 - An output icon's `dx` and `dy` are on the page: `dx` moves it right and `dy` moves it down.
 
-Labels beside stations are wider than they are tall, so stations sit closer together (`spacing: 110`, `branch_spacing: 100`) and rows further apart: at least `row_height: 230` per row, and more where wide labels face each other across the gap. A spec tuned for landscape, with pinned `x` values, may need retuning: remove the `x` values first and see what the automatic layout does.
+Labels beside stations are wider than they are tall, so stations sit closer together (`spacing: 110`, `branch_spacing: 100`) and rows further apart: at least `row_height: 230` per row, and more where wide labels face each other across the gap. Labels move to the other side of their line when a branch, a joining line or a feed would cross them, and a station is pushed further down if branches cross it from both sides.
+
+A spec tuned for landscape may need retuning: remove its `x` values and output `dx`/`dy` nudges first, and see what the automatic layout does. Busy maps can still need a hand where branches, feeds and output icons crowd each other; the overlap check lists anything that collides.
 
 ![The CUT&RUN map drawn in portrait](../examples/portrait/cutrun_portrait.png){ width="520" }
 
-This is [`examples/portrait/cutrun_portrait.yaml`](https://github.com/mikemartinez99/slitherFlow/blob/main/examples/portrait/cutrun_portrait.yaml): the CUT&RUN spec with `orientation: portrait` and its pinned `x` values removed.
+This is [`examples/portrait/cutrun_portrait.yaml`](https://github.com/mikemartinez99/slitherFlow/blob/main/examples/portrait/cutrun_portrait.yaml): the CUT&RUN spec with `orientation: portrait`, without the pinned `x` values and the output nudge (`dy`) it had for landscape.
 
 ## Overlap check
 

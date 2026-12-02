@@ -67,7 +67,7 @@ footnote: "One line of explanation under the legend."
 | Key | Meaning |
 |---|---|
 | `stations` | The trunk's stations, drawn as pills spanning its lines |
-| `lines` | The line IDs that run along the trunk, top to bottom |
+| `lines` | The line IDs that run along the trunk, top to bottom (left to right on a [portrait](../guide/layout.md#portrait-maps) map) |
 | `labels: above` | Put the trunk's station labels above it (left of it on a [portrait](../guide/layout.md#portrait-maps) map) |
 | `split_gap` | Extra space before the lines split apart |
 | `branch_gap` | Extra space before the first station after the split |

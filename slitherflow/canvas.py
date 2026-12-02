@@ -90,18 +90,19 @@ class Canvas:
 
     def pill(self, x, y1, y2, members, w=26, desc=""):
         """An upright pill, w wide, centred on x and running from y1 to y2 (plus w/2 of rounded end at each end)."""
-        self._pill(x - w / 2, y1 - w / 2, f"{w}", f"{y2 - y1 + w:.1f}", w, members, desc)
+        self._pill((x - w / 2, y1 - w / 2, x + w / 2, y2 + w / 2), w, True, members, desc)
 
     def pill_across(self, y, x1, x2, members, w=26, desc=""):
         """A pill lying on its side, for portrait maps: w tall, centred on y and running from x1 to x2."""
-        self._pill(x1 - w / 2, y - w / 2, f"{x2 - x1 + w:.1f}", f"{w}", w, members, desc)
+        self._pill((x1 - w / 2, y - w / 2, x2 + w / 2, y + w / 2), w, False, members, desc)
 
-    def _pill(self, x0, y0, width, height, w, members, desc):
-        """width and height are the SVG attribute text, so each kind of pill keeps its exact output."""
+    def _pill(self, box, w, upright, members, desc):
+        """The pill's box, and w, its thickness. Its thickness is written as given (e.g. "26"), its length to 0.1."""
+        x0, y0, x1, y1 = box
+        width, height = (f"{w}", f"{y1 - y0:.1f}") if upright else (f"{x1 - x0:.1f}", f"{w}")
         self.out.append(f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{width}" height="{height}" '
                         f'rx="{w / 2}" fill="{self.s["background"]}" stroke="{self.s["ink"]}" stroke-width="3.2"'
                         f'{self.themed("background", "ink")}/>')
-        box = (x0, y0, x0 + float(width), y0 + float(height))
         self.stations.append((box, set(members), desc))
         self._extend(*box)
 
@@ -110,7 +111,7 @@ class Canvas:
         lines and extents to match, so the overlap check still lines up with the picture."""
         if not (dx or dy):
             return
-        self.out = [f'<g transform="translate({dx:.1f},{dy:.1f})">', *self.out, "</g>"]
+        self.out = [f'<g transform="translate({dx:.3f},{dy:.3f})">', *self.out, "</g>"]
 
         def box(b):
             return (b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy)

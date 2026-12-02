@@ -51,7 +51,7 @@ slitherflow render examples/cutrun/cutrun.yaml -o examples/themes/cutrun_dark.sv
 slitherflow render examples/cutrun/cutrun.yaml -o examples/themes/cutrun_auto.svg --theme auto
 ```
 
-The [portrait](guide/layout.md#portrait-maps) example is the finished CUT&RUN spec with `orientation: portrait` and its pinned `x` values removed:
+The [portrait](guide/layout.md#portrait-maps) example is the finished CUT&RUN spec with `orientation: portrait`, without the pinned `x` values and the output nudge (`dy`) it had for landscape:
 
 ```shell
 slitherflow render examples/portrait/cutrun_portrait.yaml --png --pdf

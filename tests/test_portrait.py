@@ -56,7 +56,7 @@ def test_station_layout_matches_the_canvas_after_the_shift():
     for st in s["lines"]["qc"]["stations"]:
         assert c[f"station '{st['name']}'"] == pytest.approx((st["_y"] + dx, st["_x"] + dy))
     assert cv.xmin >= cv.s["margin"] - 0.5
-    assert f'<g transform="translate({dx:.1f},{dy:.1f})">' in slitherflow.render(spec("portrait"))[0]
+    assert f'<g transform="translate({dx:.3f},{dy:.3f})">' in slitherflow.render(spec("portrait"))[0]
 
 
 def test_title_and_legend_are_not_shifted():
@@ -117,13 +117,12 @@ def test_readme_spec_renders_cleanly_in_portrait():
 
 @pytest.mark.parametrize("name", ["cutrun", "mirnaseq"])
 def test_untouched_drafts_have_room_in_portrait(name):
-    """`auto --portrait` draws a fresh draft: its columns are spaced by the labels between them, so the labels
-    facing each other across a gap don't collide."""
+    """`auto --portrait` draws a fresh draft: its columns are spaced by the labels between them, and labels move
+    out of the way of branches, so an untouched draft comes out clean."""
     s = yaml.safe_load((EXAMPLES / name / f"{name}_draft.yaml").read_text(encoding="utf-8"))
     s["orientation"] = "portrait"
     _, cv = slitherflow.render(s)
-    labels_only = [p for p in slitherflow.check_overlaps(cv) if p.count("label") == 2]
-    assert labels_only == []
+    assert slitherflow.check_overlaps(cv) == []
 
 
 def small(**extra):
@@ -202,3 +201,83 @@ def test_preview_reports_portrait_geometry(tmp_path):
     assert state["row_offsets"] == [list(r) for r in m.canvas.row_offsets]
     landscape = LivePreview(path, orientation="landscape").state()
     assert landscape["portrait"] is False and landscape["offset"] == [0, 0]
+
+
+PORTRAIT_BASE = {"orientation": "portrait", "input": {"file": "FQ"}}
+
+
+def trunk_output_beside_side_line(row):
+    return {**PORTRAIT_BASE,
+            "trunk": {"stations": [{"name": "Index"},
+                                   {"name": "Trim", "outputs": [{"file": "FQ", "label": "Trimmed reads"}]},
+                                   {"name": "Align"}]},
+            "lines": {"t": {"stations": [{"name": "Count"}]},
+                      "side": {"from": "Trim", "row": row, "stations": [{"name": "Side QC"}]}}}
+
+
+def branch_across_later_labels():
+    return {**PORTRAIT_BASE, "lines": {
+        "b": {"row": 1, "stations": [{"name": "Coverage", "tool": "deepTools"},
+                                     {"name": "Fingerprint", "tool": "deepTools"}, {"name": "Third", "tool": "x"}]},
+        "br": {"from": {"line": "b", "station": "Coverage"}, "row": 2, "stations": [{"name": "Branch step"}]}}}
+
+
+def trunk_label_switched_by_feed():
+    return {**PORTRAIT_BASE,
+            "trunk": {"stations": [{"name": "Adapter trimming with cutadapt",
+                                    "feeds": [{"line": "q", "station": "QC"}]}]},
+            "lines": {"t": {"stations": [{"name": "Count"}]},
+                      "q": {"row": 1, "stations": [{"name": "Pre"}, {"name": "QC"}]},
+                      "side": {"from": "input", "row": -1, "stations": [{"name": "Side"}]}}}
+
+
+def feed_lane_past_labels():
+    return {**PORTRAIT_BASE, "lines": {
+        "b": {"row": 1, "stations": [{"name": "Coverage summary", "tool": "deepTools"},
+                                     {"name": "Fingerprint", "tool": "deepTools"}]},
+        "c": {"row": 2, "stations": [{"name": "Src", "feeds": [{"line": "b", "station": "Fingerprint"}]}]}}}
+
+
+def join_past_two_labels():
+    return {**PORTRAIT_BASE, "lines": {
+        "b": {"row": -1, "stations": [{"name": "A very very wide label here", "tool": "x"}, {"name": "B"},
+                                      {"name": "Target"}]},
+        "j": {"row": -2, "from": "input", "to": {"line": "b", "station": "Target"}, "stations": [{"name": "J"}]}}}
+
+
+@pytest.mark.parametrize("make", [lambda: trunk_output_beside_side_line(1), lambda: trunk_output_beside_side_line(-1),
+                                  branch_across_later_labels, trunk_label_switched_by_feed, feed_lane_past_labels,
+                                  join_past_two_labels],
+                         ids=["trunk-icon-side-below", "trunk-icon-side-above", "branch-across-labels",
+                              "trunk-label-feed", "feed-lane", "join-past-labels"])
+def test_lines_keep_clear_of_wide_portrait_labels(make):
+    """On a portrait map labels reach far across their line, so branches, feeds, joins and output icons have to
+    keep clear of labels further away than in landscape. Each of these is clean in landscape too."""
+    s = make()
+    _, cv = slitherflow.render(s)
+    assert slitherflow.check_overlaps(cv) == []
+    s = make()
+    s.pop("orientation")
+    _, cv = slitherflow.render(s)
+    assert slitherflow.check_overlaps(cv) == []
+
+
+def test_station_crossed_from_both_sides_is_pushed_along():
+    """A label crossed by branches on both sides can't switch out of the way, so the station moves further on."""
+    s = {**PORTRAIT_BASE, "lines": {
+        "m": {"row": 1, "stations": [{"name": "A"}, {"name": "B"}, {"name": "A rather long station name crossed twice", "tool": "x"}]},
+        "up": {"from": {"line": "m", "station": "A"}, "row": 2, "stations": [{"name": "Up"}]},
+        "dn": {"from": {"line": "m", "station": "B"}, "row": 0.3, "stations": [{"name": "Dn"}]}}}
+    _, cv = slitherflow.render(s)
+    assert slitherflow.check_overlaps(cv) == []
+    assert s["lines"]["m"]["stations"][2].get("_push", 0) > 0
+
+
+def test_landscape_pill_boxes_are_exact_with_a_fractional_gap():
+    """The overlap check and the map's height use the trunk pills' exact boxes, not their rounded SVG text."""
+    s = {"trunk": {"labels": "above", "stations": [{"name": "A"}]},
+         "lines": {"a": {"row": 0, "stations": [{"name": "P"}]}, "b": {"row": 0, "stations": [{"name": "Q"}]}},
+         "style": {"gap": 5.0137}}
+    m = slitherflow.render(s)[1]
+    box = next(b for b, _, d in m.stations if d == "station 'A'")
+    assert box[3] - box[1] == pytest.approx(5.0137 + 26, abs=1e-9)
