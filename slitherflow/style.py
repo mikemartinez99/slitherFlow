@@ -71,6 +71,12 @@ STYLE = {
     "station_radius": 11,
 }
 
+# Portrait maps (`orientation: portrait`) run down the page. Labels sit beside the stations, so the rows (now
+# columns) need more room than in landscape, and the stations along a line need less.
+ORIENTATIONS = ["landscape", "portrait"]
+PORTRAIT_STYLE = {"spacing": 110, "branch_spacing": 100, "row_height": 230}
+PORTRAIT_LABEL_GAP = 24      # station centre -> the near edge of a label beside it, on a portrait map
+
 LABEL_OFFSET = 34            # station centre -> station name baseline
 TOOL_OFFSET = 17             # station name -> tool line
 ICON_W, ICON_H = 46, 58

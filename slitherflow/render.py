@@ -18,13 +18,18 @@ terminus, input, output icons, legend.
 
 Positions are written onto the spec's own station dicts as private keys (`_x`, `_y`, `_label_above`, ...), so the
 spec passed in is changed. Lengths are SVG pixels, and y grows downwards: "above" means a smaller y.
+
+Portrait maps (`orientation: portrait`) are laid out the same way, with x along the pipeline and y across it, and
+drawn with the two swapped, so the pipeline runs down the page. "Above" a line then means to its left. Shapes are
+swapped by canvas.Across; text stays upright and is placed by the drawing steps below, which check `self.portrait`.
+Once the map is drawn it is moved to sit under the title, and the title and legend are drawn on the page as usual.
 """
 import math
 import sys
 
-from .canvas import Canvas, trim_path, two_lines, wrap_words
-from .style import (FEED_LANE, ICON_H, ICON_W, LABEL_OFFSET, STYLE, TOOL_OFFSET, palette_colours, text_width,
-                    theme_colours)
+from .canvas import Across, Canvas, trim_path, two_lines, wrap_words
+from .style import (FEED_LANE, ICON_H, ICON_W, LABEL_OFFSET, ORIENTATIONS, PORTRAIT_LABEL_GAP, PORTRAIT_STYLE, STYLE,
+                    TOOL_OFFSET, palette_colours, text_width, theme_colours)
 
 
 def render(spec):
@@ -54,6 +59,18 @@ def label_half_width(name, tool):
     return max(text_width(name, 15, True), text_width(tool, 12.5)) / 2
 
 
+def interpolate(offsets, row, row_height):
+    """The offset of `row` from [(row, offset)] pairs in row order: straight-line between the two rows either side
+    of it, or `row_height` per row beyond the first and last."""
+    if row <= offsets[0][0]:
+        return offsets[0][1] + (row - offsets[0][0]) * row_height
+    if row >= offsets[-1][0]:
+        return offsets[-1][1] + (row - offsets[-1][0]) * row_height
+    for (r0, o0), (r1, o1) in zip(offsets, offsets[1:]):
+        if r0 <= row <= r1:
+            return o0 + (o1 - o0) * (row - r0) / (r1 - r0)
+
+
 def terminus_tracks(group, single):
     """x offsets (from the terminus centre) of the vertical tracks that the lines in `group` take into the terminus.
     One line uses `single`; several are spread 12 px apart, the first one rightmost."""
@@ -79,8 +96,16 @@ class SubwayMap:
     def __init__(self, spec):
         self.spec = spec
         theme = spec.get("theme")
-        self.style = {**STYLE, **theme_colours(theme), **(spec.get("style") or {})}   # later ones win
+        orientation = str(spec.get("orientation") or "landscape").lower()
+        if orientation not in ORIENTATIONS:
+            sys.exit(f"orientation '{spec['orientation']}' is not one of: {', '.join(ORIENTATIONS)}")
+        self.portrait = orientation == "portrait"
+        self.style = {**STYLE, **(PORTRAIT_STYLE if self.portrait else {}), **theme_colours(theme),
+                      **(spec.get("style") or {})}   # later ones win
         self.cv = Canvas(self.style, auto_dark=str(theme).lower() == "auto")
+        self.cv.portrait = self.portrait
+        self.g = Across(self.cv) if self.portrait else self.cv     # draws the shapes, swapped if portrait
+        self.row_offsets = None     # portrait only: [(row, offset from row 0)], set by place_rows
         self.lines = spec.get("lines") or {}        # line id -> line
         self.trunk = spec.get("trunk") or {}
         self.trunk_stations = self.trunk.get("stations") or []
@@ -98,14 +123,22 @@ class SubwayMap:
 
     def draw(self):
         """Draw everything, back to front, and return the SVG text."""
-        self.draw_title()
+        if not self.portrait:
+            self.draw_title()
         self.draw_lines()
         self.draw_trunk_stations()
         self.draw_line_stations()
         self.draw_terminus()
         self.draw_input()
         self.draw_outputs()
-        width = self.spec.get("width") or max(self.cv.xmax + self.style["margin"], 900)   # measured before the legend
+        if self.portrait:      # move the map under the title and in from the left margin, then draw the title
+            m = self.style["margin"]
+            top = 110 if self.spec.get("subtitle") else 90 if self.spec.get("title") else 0
+            if math.isfinite(self.cv.xmin):                 # skip a map with nothing on it
+                self.cv.shift(m - self.cv.xmin, m + top - self.cv.ymin)
+            self.draw_title()
+        min_width = 480 if self.portrait else 900
+        width = self.spec.get("width") or max(self.cv.xmax + self.style["margin"], min_width)  # before the legend
         height = self.draw_legend(width)
         return self.cv.document(width, height)
 
@@ -178,10 +211,83 @@ class SubwayMap:
         self.trunk_line_y = {lid: y0 + (k - (n - 1) / 2) * s["gap"] for k, lid in enumerate(self.trunk_lines)}
         self.trunk_top = y0 - (n - 1) / 2 * s["gap"]
         self.trunk_bottom = y0 + (n - 1) / 2 * s["gap"]
+        self.row_offsets = self._portrait_row_offsets(rows) if self.portrait else None
+        self.cv.row_offsets = self.row_offsets
 
     def row_y(self, row):
-        """The y of a row. Row 0 is the trunk; negative rows are above it."""
-        return self.trunk_y + row * self.style["row_height"]
+        """The y of a row. Row 0 is the trunk; negative rows are above it. On a portrait map the rows are spaced
+        by the labels between them (see _portrait_row_offsets)."""
+        if self.row_offsets is None:
+            return self.trunk_y + row * self.style["row_height"]
+        return self.trunk_y + interpolate(self.row_offsets, row, self.style["row_height"])
+
+    def _portrait_row_offsets(self, rows):
+        """On a portrait map, labels sit beside their stations, across the line, and are often wider than a row. So
+        each row is put at least `row_height` per row from the one before it, and also far enough away to fit the
+        labels and output icons that face each other across the gap. Returns [(row, offset from row 0)], in order.
+
+        Labels are counted on their default side (see _line_label_above), or on both sides for a station that
+        another line or a feed meets, as its label may switch sides to keep clear of it."""
+        s, lines = self.style, self.lines
+        rows = sorted(set(rows + [0]))
+        reach = {r: [0, 0] for r in rows}                  # row -> [reach above (left), reach below (right)]
+
+        def extend(row, above, d):
+            side = reach[row]
+            side[0 if above else 1] = max(side[0 if above else 1], d)
+
+        def output_reach(st):
+            """How far a station's output icons and their labels reach across the line."""
+            widths = [max([text_width(t, 12.5) for t in two_lines(o.get("label", ""))] + [0])
+                      for o in st.get("outputs") or []]
+            return 62 + ICON_W / 2 + 11 + max(widths) if widths else 0
+
+        met = {}                       # (line id, station name) -> rows of the lines and feeds that meet it there
+        for lid, ln in lines.items():
+            for end in (ln.get("from"), ln.get("to")):
+                if isinstance(end, dict):
+                    met.setdefault((end.get("line"), end.get("station")), []).append(ln["row"])
+            for st in ln["stations"]:
+                for ref in st.get("feeds") or []:
+                    if isinstance(ref, dict) and ref.get("line") in lines:
+                        met.setdefault((ref["line"], ref.get("station")), []).append(ln["row"])
+                        met.setdefault((lid, st["name"]), []).append(lines[ref["line"]]["row"])
+        for st in self.trunk_stations:
+            for ref in st.get("feeds") or []:
+                if isinstance(ref, dict):
+                    met.setdefault((ref.get("line"), ref.get("station")), []).append(0)
+        trunk_half = (self.trunk_bottom - self.trunk_top) / 2 + 13       # half the width of a trunk pill
+        trunk_above = self.trunk.get("labels", "below") == "above"
+        for st in self.trunk_stations:
+            leaving = [ln["row"] for ln in lines.values() if ln.get("from") == st["name"]]
+            above = st["label"] == "above" if "label" in st else (
+                not trunk_above if any((r < 0) == trunk_above for r in leaving) else trunk_above)
+            extend(0, above, trunk_half - 13 + self.label_reach(st))
+            if st.get("outputs"):
+                extend(0, not above, trunk_half + output_reach(st))
+        for lid, ln in lines.items():
+            above = self._default_label_above(ln)
+            for i, st in enumerate(ln["stations"]):
+                st_above = st["label"] == "above" if "label" in st else above
+                extend(ln["row"], st_above, self.label_reach(st))
+                # the label switches sides if something meets the station on its side (see _line_label_above)
+                if "label" not in st and any((r < ln["row"]) == st_above and r != ln["row"]
+                                             for r in met.get((lid, st["name"]), [])):
+                    extend(ln["row"], not st_above, self.label_reach(st))
+                at_end = i == len(ln["stations"]) - 1 and ln.get("to", "none") == "none"
+                if st.get("outputs") and not at_end:
+                    extend(ln["row"], not st_above, output_reach(st))
+
+        offsets, pos = [(0, 0.0)], 0.0
+        for a, b in zip([r for r in rows if r >= 0], [r for r in rows if r >= 0][1:]):          # rightwards
+            pos += max((b - a) * s["row_height"], reach[a][1] + reach[b][0] + 24)
+            offsets.append((b, pos))
+        pos = 0.0
+        below0 = [r for r in rows if r <= 0][::-1]
+        for a, b in zip(below0, below0[1:]):                                                    # leftwards
+            pos -= max((a - b) * s["row_height"], reach[a][0] + reach[b][1] + 24)
+            offsets.insert(0, (b, pos))
+        return offsets
 
     def place_trunk(self):
         """Space the trunk stations `spacing` apart, then work out where the trunk splits into its lines and where
@@ -202,7 +308,7 @@ class SubwayMap:
         if self.trunk_stations:
             last = self.trunk_stations[-1]
             last_x = last["_x"]
-            auto_gap = max(30, label_half_width(last["name"], last.get("tool", "") or "") - 14)
+            auto_gap = max(30, self.label_half(last["name"], last.get("tool", "") or "") - 14)
         else:
             last_x, auto_gap = self.trunk_start_x, 30
         self.split_x = last_x + self.trunk.get("split_gap", auto_gap)
@@ -210,13 +316,27 @@ class SubwayMap:
         # at the split each trunk line bends at 45 degrees to its own row; their first stations come after the
         # widest bend, with room for their labels
         widest_bend = max([abs(self.row_y(lines[l]["row"]) - self.trunk_line_y[l]) for l in self.trunk_lines] + [0])
-        first_labels = [label_half_width(lines[l]["stations"][0]["name"], lines[l]["stations"][0].get("tool", "") or "")
+        first_labels = [self.label_half(lines[l]["stations"][0]["name"], lines[l]["stations"][0].get("tool", "") or "")
                         for l in self.trunk_lines if lines[l]["stations"]]
         branch_gap = self.trunk.get("branch_gap", max([60] + [h - 20 for h in first_labels]))
         self.branch_start = self.split_x + widest_bend + branch_gap
 
     def station_half_width(self, st):
-        return label_half_width(st["name"], tool_text(st))
+        return self.label_half(st["name"], tool_text(st))
+
+    def label_half(self, name, tool):
+        """How far a station's label reaches along its line, each side of the station: half its width, or on a
+        portrait map, where the line runs down the page, half its height."""
+        if self.portrait:
+            return 20 if tool else 12
+        return label_half_width(name, tool)
+
+    def label_reach(self, st):
+        """How far a station's label reaches across its line, from the station's centre to the label's far edge."""
+        tool = tool_text(st)
+        if self.portrait:
+            return PORTRAIT_LABEL_GAP + label_half_width(st["name"], tool) * 2 + 4
+        return LABEL_OFFSET + 2 + (TOOL_OFFSET if st.get("tool") else 0) + 4
 
     def place_lines(self):
         """Place the stations of every line that isn't the trunk, and the start of each line's path.
@@ -286,7 +406,7 @@ class SubwayMap:
             d2 = abs(self.row_y(ob["row"]) - sy)
             if (o != lid and first and (ob["from"]["line"], ob["from"]["station"]) == key
                     and (self.row_y(ob["row"]) - sy) * (ry - sy) > 0 and d2 > d):
-                bottom = LABEL_OFFSET + 2 + (TOOL_OFFSET if first.get("tool") else 0) + 4   # the label's far edge
+                bottom = self.label_reach(first)
                 start = max(start, sx + min(d2, d + bottom) + s["line_width"] / 2 + self.station_half_width(first) + 16)
         self._place_stations(lid, start, ry, s["branch_spacing"])
 
@@ -326,10 +446,27 @@ class SubwayMap:
             ry = self.row_y(ln["row"])
             behind = max([self.paths[lid][-1][0]] + [st["_x"] for st in ln["stations"]]) + 30
             need = behind + abs(target["_y"] - ry) + 8      # room to drop in at 45 degrees
+            if self.portrait:
+                need = max(need, self._clear_label_before(to["line"], target, ry))
             if target["_x"] < need - 0.5:
                 target["_push"] = target.get("_push", 0) + need - target["_x"]
                 pushed = True
         return pushed
+
+    def _clear_label_before(self, lid, target, ry):
+        """On a portrait map, where labels reach far across their line: how far along `target` must be for a line
+        dropping into it at 45 degrees from y = ry to pass after the label of the station before it, if that label
+        is on the side the line comes from. (In landscape the labels are short across the line, so this is never
+        needed.)"""
+        stations = self.lines[lid]["stations"]
+        k = stations.index(target)
+        if k == 0:
+            return 0
+        prev = stations[k - 1]
+        above = prev["label"] == "above" if "label" in prev else self._default_label_above(self.lines[lid])
+        if above != (ry < target["_y"]):
+            return 0
+        return prev["_x"] + self.label_half(prev["name"], tool_text(prev)) + self.label_reach(prev) + 8
 
     def _push_feed_targets(self):
         """Push right each `feeds:` target that is too close for both 45-degree legs of the connector. A station
@@ -479,17 +616,24 @@ class SubwayMap:
             ln = lines[lid]
             # White "bridge" casing only on side lines: on a trunk line it would also eat into its parallel
             # neighbours. A branch's casing starts after its first bend, so it doesn't cut into the line it leaves.
-            self.cv.polyline(self.paths[lid], ln["color"], lid, dashed=bool(ln.get("optional")),
+            self.g.polyline(self.paths[lid], ln["color"], lid, dashed=bool(ln.get("optional")),
                              casing=bool(ln.get("_casing")) and ln["from"] != "trunk",
                              casing_skip=1 if is_branch(ln) else 0)
         for pts, color, dashed, fid in self.feeds:       # bridged over everything they cross
-            self.cv.polyline(pts, color, fid, dashed=dashed, casing=True, casing_pts=trim_path(pts, 18, 18))
+            self.g.polyline(pts, color, fid, dashed=dashed, casing=True, casing_pts=trim_path(pts, 18, 18))
 
     def _draw_label(self, x, y, st, above):
-        """A station's bold name with its tool text under it, above or below the point (x, y)."""
+        """A station's bold name with its tool text under it, above or below the point (x, y). On a portrait map
+        that is to the left or right of it on the page."""
         name, tool = st["name"], tool_text(st)
         desc = f"label '{name}'"
-        if above:
+        if self.portrait:
+            px = y - PORTRAIT_LABEL_GAP if above else y + PORTRAIT_LABEL_GAP
+            anchor = "end" if above else "start"
+            base = x - 2 if tool else x + 5           # the two lines are centred on the station
+            self.cv.text(px, base, name, 15, True, anchor=anchor, desc=desc)
+            self.cv.text(px, base + TOOL_OFFSET, tool, 12.5, fill="muted", anchor=anchor, desc=desc)
+        elif above:
             self.cv.text(x, y - LABEL_OFFSET, name, 15, True, desc=desc)
             self.cv.text(x, y - LABEL_OFFSET + TOOL_OFFSET, tool, 12.5, fill="muted", desc=desc)
         else:
@@ -502,8 +646,8 @@ class SubwayMap:
         for st in self.trunk_stations:
             key = ("trunk", st["name"])
             leaving = [l for l in lines if lines[l]["from"] == st["name"]]
-            above = self._trunk_label_above(st, key, leaving)
-            self.cv.pill(st["_x"], self.trunk_top, self.trunk_bottom,
+            above = st["_label_above"] = self._trunk_label_above(st, key, leaving)
+            self.g.pill(st["_x"], self.trunk_top, self.trunk_bottom,
                          self.trunk_lines + leaving + self.feeds_touching.get(key, []), desc=f"station '{st['name']}'")
             self._draw_label(st["_x"], self.trunk_top if above else self.trunk_bottom, st, above)
 
@@ -528,7 +672,7 @@ class SubwayMap:
                 joiners = [l for l, o in lines.items() if o.get("_joins") == key]
                 leavers = [l for l, o in lines.items()
                            if is_branch(o) and (o["from"]["line"], o["from"]["station"]) == key]
-                self.cv.station(st["_x"], st["_y"], {lid, *joiners, *leavers, *self.feeds_touching.get(key, [])},
+                self.g.station(st["_x"], st["_y"], {lid, *joiners, *leavers, *self.feeds_touching.get(key, [])},
                                 st.get("optional", False), desc=f"station '{st['name']}'")
                 above = self._line_label_above(ln, st, key, joiners + leavers)
                 st["_label_above"] = above
@@ -536,13 +680,18 @@ class SubwayMap:
                 st["_joined_below"] = any(self.row_y(lines[j]["row"]) > st["_y"] for j in joiners)
                 self._draw_label(st["_x"], st["_y"], st, above)
 
+    def _default_label_above(self, ln):
+        """The side a line's labels go on before anything meets them: away from the trunk, or for a branch, away
+        from its parent line."""
+        if is_branch(ln) and ln["from"].get("line") in self.lines:
+            return ln["row"] < self.lines[ln["from"]["line"]]["row"]
+        return self.row_y(ln["row"]) < self.trunk_y - 0.5
+
     def _line_label_above(self, ln, st, key, meeting):
         """Labels go on the side away from the trunk; a branch's go on the side away from its parent line. They
         switch sides if a line in `meeting`, or a feed, meets the station on that side. An explicit
         `label: above|below` wins."""
-        above = st["_y"] < self.trunk_y - 0.5
-        if is_branch(ln):
-            above = ln["row"] < self.lines[ln["from"]["line"]]["row"]
+        above = self._default_label_above(ln)
         if "label" in st:
             return st["label"] == "above"
         if (any((self.row_y(self.lines[j]["row"]) < st["_y"]) == above for j in meeting)
@@ -556,8 +705,12 @@ class SubwayMap:
             return
         tx, ty, w, half = self.terminus_x, self.terminus_y, self.terminus_width, self.terminus_half_height
         desc = f"label '{term['name']}'"
-        self.cv.pill(tx, ty - half, ty + half, self.lines_into_terminus, w=w, desc=f"station '{term['name']}'")
+        self.g.pill(tx, ty - half, ty + half, self.lines_into_terminus, w=w, desc=f"station '{term['name']}'")
         self.cv.terminus = f"station '{term['name']}'"
+        if self.portrait:                                  # under the pill, which ends the map
+            self.cv.text(ty, tx + w / 2 + 30, term["name"], 17, True, desc=desc)
+            self.cv.text(ty, tx + w / 2 + 49, term.get("sublabel", ""), 12.5, fill="muted", desc=desc)
+            return
         self.cv.text(tx + w / 2 + 13, ty - 4, term["name"], 17, True, anchor="start", desc=desc)
         self.cv.text(tx + w / 2 + 13, ty + 15, term.get("sublabel", ""), 12.5, fill="muted", anchor="start",
                      desc=desc)
@@ -569,7 +722,12 @@ class SubwayMap:
         if not inp:
             return
         x, y = self.input_x, self.trunk_y
-        self.cv.file_icon(x, y, inp.get("file", "IN"), inp.get("color", "#57606a"), "input icon")
+        self.g.file_icon(x, y, inp.get("file", "IN"), inp.get("color", "#57606a"), "input icon")
+        if self.portrait:                                  # above the icon, which starts the map
+            top = x - ICON_H / 2
+            self.cv.text(y, top - 28, inp.get("label", "Input"), 15, True, desc="input label")
+            self.cv.text(y, top - 12, inp.get("sublabel", ""), 12.5, fill="muted", desc="input label")
+            return
         if any(l["from"] == "input" and self.row_y(l["row"]) < y for l in self.lines.values()):
             label_y, sublabel_y = y + ICON_H / 2 + 22, y + ICON_H / 2 + 38
         else:
@@ -584,7 +742,12 @@ class SubwayMap:
         trunk_edge = self.trunk_top if not self.trunk_labels_above else self.trunk_bottom
         for st in self.trunk_stations:
             for o in st.get("outputs") or []:
-                self._draw_output(o, st["_x"], trunk_edge, "trunk", mid_color, 14)
+                if self.portrait:      # beside the station, on the side away from its own label
+                    edge, kind = (self.trunk_bottom, "trunk_below") if st["_label_above"] else (self.trunk_top,
+                                                                                               "trunk_above")
+                    self._draw_output(o, st["_x"], edge, kind, mid_color, 14)
+                else:
+                    self._draw_output(o, st["_x"], trunk_edge, "trunk", mid_color, 14)
         for lid, ln in lines.items():
             for i, st in enumerate(ln["stations"]):
                 for o in st.get("outputs") or []:
@@ -600,20 +763,52 @@ class SubwayMap:
             level, into = self.lines_level_with_terminus, self.lines_into_terminus
             level_color = lines[level[0]]["color"] if level else (lines[into[0]]["color"] if into else s["ink"])
             for o in term.get("outputs") or ([{"file": term["file"]}] if term.get("file") else []):
-                self._draw_output(o, self.terminus_x, self.terminus_y, "terminus", level_color,
-                                  self.terminus_half_height + self.terminus_width / 2 + 4)
+                if self.portrait:
+                    self._draw_terminus_output_portrait(o, level_color)
+                else:
+                    self._draw_output(o, self.terminus_x, self.terminus_y, "terminus", level_color,
+                                      self.terminus_half_height + self.terminus_width / 2 + 4)
 
-    def _draw_output(self, o, sx, sy, kind, color, edge, shift=0):
+    def _draw_terminus_output_portrait(self, o, color):
+        """On a portrait map the terminus's label is under it, so its icon goes beside the pill, on a side no line
+        comes in from; if lines come in from both sides, under the label."""
+        half = self.terminus_half_height + self.terminus_width / 2          # the pill's half width on the page
+        sides = [self.row_y(self.lines[l]["row"]) - self.terminus_y for l in self.terminus_tracks]
+        from_left = any(d < 0 for d in sides)                   # lines from rows above the terminus's row
+        from_right = any(d > 0 for d in sides)
+        if not from_right or not from_left:
+            sign = 1 if not from_right else -1
+            page = (sign * (half + 30 + ICON_W / 2), 0, "right" if sign > 0 else "left")
+            edge = half + 4
+        else:
+            below = self.terminus_width / 2 + 58                            # past the label and its sublabel
+            page, edge = (0, below + 12 + ICON_H / 2, "right"), below
+        self._draw_output(o, self.terminus_x, self.terminus_y, "terminus", color, edge, page=page)
+
+    def _draw_output(self, o, sx, sy, kind, color, edge, shift=0, page=None):
         """One output icon, its label, and a dotted connector from the station at (sx, sy).
 
         kind (trunk | above | below | end | terminus) picks the default place for the icon; `dx` / `dy` in the spec
-        override it. shift moves the default sideways. edge is how far from the station centre the connector starts."""
+        override it. shift moves the default sideways. edge is how far from the station centre the connector starts.
+
+        On a portrait map (sx, sy) are layout coordinates, as everywhere else, but `dx` / `dy` from the spec are on the
+        page: dx moves the icon right and dy moves it down. `page` = (dx, dy, label side) on the page replaces the
+        default for the kind."""
         dx, dy, side = {"trunk": (-75, -(sy - self.trunk_top) - 69, "left"),
+                        "trunk_above": (0, -69, "left"),           # portrait only: beside a trunk station
+                        "trunk_below": (0, 69, "right"),
                         "above": (0, 62, "right"),
                         "below": (0, -62, "right"),
                         "end": (100, 0, "right"),
                         "terminus": (74, 84, "right")}[kind]
-        dx, dy = o.get("dx", dx + shift), o.get("dy", dy)
+        dx += shift
+        if self.portrait:      # from here on everything is on the page
+            sx, sy, dx, dy = sy, sx, dy, dx
+            if kind == "below":                            # the icon is left of the line: keep its label clear of it
+                side = "left"
+            if page:
+                dx, dy, side = page
+        dx, dy = o.get("dx", dx), o.get("dy", dy)
         side = o.get("label_side", side)
         ix, iy = sx + dx, sy + dy
         vx, vy = ix - sx, iy - sy

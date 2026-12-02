@@ -24,9 +24,9 @@ from .maps import draw
 class LivePreview:
     """Redraws the map whenever the spec file changes, and keeps the latest result for the page."""
 
-    def __init__(self, spec_path, palette=None, theme=None):
+    def __init__(self, spec_path, palette=None, theme=None, orientation=None):
         self.path = Path(spec_path)
-        self.palette, self.theme = palette, theme
+        self.palette, self.theme, self.orientation = palette, theme, orientation
         self.version = 0          # goes up by one each time the map is redrawn
         self.stamp = "not drawn"  # (modified time, size) of the spec when it was last drawn; None if it was missing
         self.result = {}
@@ -51,7 +51,7 @@ class LivePreview:
 
     def _draw(self):
         try:
-            m = draw(self.path, palette=self.palette, theme=self.theme)
+            m = draw(self.path, palette=self.palette, theme=self.theme, orientation=self.orientation)
         except SystemExit as e:              # a bad spec stops slitherflow with a message saying what to fix
             return {"error": str(e.code)}
         except FileNotFoundError:
@@ -61,7 +61,9 @@ class LivePreview:
         except Exception as e:               # a half-typed spec can fail in other ways: show it and keep going
             return {"error": f"{type(e).__name__}: {e}"}
         return {"svg": m.svg, "problems": m.problems,
-                "trunk_y": m.canvas.trunk_y, "row_height": m.canvas.s["row_height"]}
+                "trunk_y": m.canvas.trunk_y, "row_height": m.canvas.s["row_height"],
+                "portrait": m.canvas.portrait, "offset": list(m.canvas.offset),
+                "row_offsets": [list(r) for r in m.canvas.row_offsets or []]}
 
 
 def make_handler(preview):
@@ -103,11 +105,11 @@ def start_server(preview, port=8000):
         return ThreadingHTTPServer(("127.0.0.1", 0), make_handler(preview))
 
 
-def serve(spec_path, palette=None, theme=None, port=8000, open_browser=True):
+def serve(spec_path, palette=None, theme=None, port=8000, open_browser=True, orientation=None):
     """Serve a live preview of a spec until Ctrl-C."""
     if not Path(spec_path).is_file():
         sys.exit(f"spec not found: {spec_path}")
-    server = start_server(LivePreview(spec_path, palette, theme), port)
+    server = start_server(LivePreview(spec_path, palette, theme, orientation), port)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"previewing {spec_path} at {url}  (Ctrl-C to stop)")
     if open_browser:
@@ -197,7 +199,8 @@ function show(state) {
   }
   map.innerHTML = state.svg;
   map.classList.remove("stale");
-  geometry = {trunkY: state.trunk_y, rowHeight: state.row_height};
+  geometry = {trunkY: state.trunk_y, rowHeight: state.row_height, portrait: state.portrait, offset: state.offset,
+              rowOffsets: state.row_offsets};
   const n = state.problems.length;
   setStatus(n ? n + " possible overlap" + (n > 1 ? "s" : "") : "No overlaps", n ? "warn" : "ok");
   if (n) {
@@ -223,13 +226,26 @@ async function poll() {
   setTimeout(poll, 500);
 }
 
-function pointAt(event) {                  // the mouse position in the map's own coordinates
+function pointAt(event) {                  // the mouse position in the spec's coordinates: x along the map, and row
   const svg = map.querySelector("svg");
   if (!svg || !geometry) return null;
   const p = svg.createSVGPoint();
   p.x = event.clientX; p.y = event.clientY;
   const q = p.matrixTransform(svg.getScreenCTM().inverse());
-  return {x: Math.round(q.x), y: Math.round(q.y), row: (q.y - geometry.trunkY) / geometry.rowHeight};
+  // a portrait map is drawn with x and y swapped, then moved by `offset` to sit under the title
+  const along = geometry.portrait ? q.y - geometry.offset[1] : q.x;
+  const across = geometry.portrait ? q.x - geometry.offset[0] : q.y;
+  return {x: Math.round(along), row: rowAt(across - geometry.trunkY)};
+}
+
+function rowAt(d) {                        // the row at distance d from row 0 (render.interpolate, the other way)
+  const r = geometry.rowOffsets, h = geometry.rowHeight;
+  if (!r || !r.length) return d / h;
+  if (d <= r[0][1]) return r[0][0] + (d - r[0][1]) / h;
+  const last = r[r.length - 1];
+  if (d >= last[1]) return last[0] + (d - last[1]) / h;
+  for (let i = 1; i < r.length; i++)
+    if (d <= r[i][1]) return r[i - 1][0] + (r[i][0] - r[i - 1][0]) * (d - r[i - 1][1]) / (r[i][1] - r[i - 1][1]);
 }
 
 map.addEventListener("mousemove", e => {

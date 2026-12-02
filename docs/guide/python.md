@@ -9,7 +9,7 @@ m = slitherflow.draw("my-pipeline_subway.yaml")
 m                       # shows the map
 ```
 
-`draw()` takes the path of a spec, or the spec as a dictionary, and the same `palette` and `theme` options as `render`:
+`draw()` takes the path of a spec, or the spec as a dictionary, and the same `palette`, `theme` and `orientation` options as `render` (`orientation="portrait"` is `--portrait`):
 
 ```python
 m = slitherflow.draw("my-pipeline_subway.yaml", theme="dark", palette="tol-bright")

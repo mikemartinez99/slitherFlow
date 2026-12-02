@@ -74,7 +74,7 @@ Or open a live preview that redraws the map in your browser every time you save 
 slitherflow preview my-pipeline_subway.yaml
 ```
 
-Add `--theme dark` for a dark map, or `--theme auto` for an SVG that follows the viewer's light/dark setting. Add `--scan` to read the Snakefiles directly, so every optional step is on the map whatever your config. See the [quick start](https://mikemartinez99.github.io/slitherFlow/quickstart/) for more.
+Add `--theme dark` for a dark map, or `--theme auto` for an SVG that follows the viewer's light/dark setting. Add `--portrait` for a map that runs down the page. Add `--scan` to read the Snakefiles directly, so every optional step is on the map whatever your config. See the [quick start](https://mikemartinez99.github.io/slitherFlow/quickstart/) for more.
 
 | Draft, straight from `auto` | After editing |
 |---|---|

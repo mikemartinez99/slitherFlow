@@ -12,6 +12,20 @@ slitherFlow spaces stations automatically, but you can take control when you nee
 | `label: above` / `below` | station | Forces the side of a station's label. |
 | `dx`, `dy` | output icon | Nudges a file icon. |
 
+## Portrait maps
+
+Add `orientation: portrait` to the spec, or pass `--portrait` to `render`, `auto` or `preview`, and the map runs down the page instead of across it. This suits a single journal column, a poster or a phone screen. Nothing else in the spec changes meaning:
+
+- `x` is still the position along the map, which is now downwards.
+- A negative `row` is still "above" the trunk, which is now to its left. Labels sit beside stations instead of above or below them.
+- An output icon's `dx` and `dy` are on the page: `dx` moves it right and `dy` moves it down.
+
+Labels beside stations are wider than they are tall, so stations sit closer together (`spacing: 110`, `branch_spacing: 100`) and rows further apart: at least `row_height: 230` per row, and more where wide labels face each other across the gap. A spec tuned for landscape, with pinned `x` values, may need retuning: remove the `x` values first and see what the automatic layout does.
+
+![The CUT&RUN map drawn in portrait](../examples/portrait/cutrun_portrait.png){ width="520" }
+
+This is [`examples/portrait/cutrun_portrait.yaml`](https://github.com/mikemartinez99/slitherFlow/blob/main/examples/portrait/cutrun_portrait.yaml): the CUT&RUN spec with `orientation: portrait` and its pinned `x` values removed.
+
 ## Overlap check
 
 Every render checks for overlapping labels, icons and lines, and prints anything it finds. With `--strict`, it exits with an error instead, which is useful in CI.

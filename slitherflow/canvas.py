@@ -19,6 +19,9 @@ class Canvas:
         self.texts, self.icons, self.lines, self.stations = [], [], [], []
         self.terminus = None      # desc of the terminus pill, if the map has one
         self.trunk_y = None       # y of row 0, so tools such as the preview can turn a y back into a row
+        self.portrait = False     # True if the map flows down the page: then row 0 is at x = trunk_y + offset[0]
+        self.offset = (0, 0)      # how far shift() moved what was drawn, so the preview can undo it
+        self.row_offsets = None   # portrait only: [(row, offset from row 0)], as rows aren't evenly spaced there
         self.xmin = self.ymin = math.inf
         self.xmax = self.ymax = -math.inf
 
@@ -86,11 +89,37 @@ class Canvas:
         self.stations.append(((x - r, y - r, x + r, y + r), set(members), desc))
 
     def pill(self, x, y1, y2, members, w=26, desc=""):
-        self.out.append(f'<rect x="{x - w / 2:.1f}" y="{y1 - w / 2:.1f}" width="{w}" height="{y2 - y1 + w:.1f}" '
+        """An upright pill, w wide, centred on x and running from y1 to y2 (plus w/2 of rounded end at each end)."""
+        self._pill(x - w / 2, y1 - w / 2, f"{w}", f"{y2 - y1 + w:.1f}", w, members, desc)
+
+    def pill_across(self, y, x1, x2, members, w=26, desc=""):
+        """A pill lying on its side, for portrait maps: w tall, centred on y and running from x1 to x2."""
+        self._pill(x1 - w / 2, y - w / 2, f"{x2 - x1 + w:.1f}", f"{w}", w, members, desc)
+
+    def _pill(self, x0, y0, width, height, w, members, desc):
+        """width and height are the SVG attribute text, so each kind of pill keeps its exact output."""
+        self.out.append(f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{width}" height="{height}" '
                         f'rx="{w / 2}" fill="{self.s["background"]}" stroke="{self.s["ink"]}" stroke-width="3.2"'
                         f'{self.themed("background", "ink")}/>')
-        self.stations.append(((x - w / 2, y1 - w / 2, x + w / 2, y2 + w / 2), set(members), desc))
-        self._extend(x - w / 2, y1 - w / 2, x + w / 2, y2 + w / 2)
+        box = (x0, y0, x0 + float(width), y0 + float(height))
+        self.stations.append((box, set(members), desc))
+        self._extend(*box)
+
+    def shift(self, dx, dy):
+        """Move everything drawn so far by (dx, dy): wraps it in a translated group, and moves the recorded boxes,
+        lines and extents to match, so the overlap check still lines up with the picture."""
+        if not (dx or dy):
+            return
+        self.out = [f'<g transform="translate({dx:.1f},{dy:.1f})">', *self.out, "</g>"]
+
+        def box(b):
+            return (b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy)
+        self.texts = [(box(b), d) for b, d in self.texts]
+        self.icons = [(box(b), d) for b, d in self.icons]
+        self.stations = [(box(b), m, d) for b, m, d in self.stations]
+        self.lines = [([(x + dx, y + dy) for x, y in pts], d) for pts, d in self.lines]
+        self.xmin, self.xmax, self.ymin, self.ymax = self.xmin + dx, self.xmax + dx, self.ymin + dy, self.ymax + dy
+        self.offset = (self.offset[0] + dx, self.offset[1] + dy)
 
     def file_icon(self, cx, cy, tag, color, desc):
         w, h, f = ICON_W, ICON_H, 13
@@ -122,6 +151,29 @@ class Canvas:
         da = ' stroke-dasharray="4 3"' if optional else ""
         self.out.append(f'<circle cx="{cx}" cy="{cy:.1f}" r="9" fill="{self.s["background"]}" stroke="{self.s["ink"]}" '
                         f'stroke-width="3"{da}{self.themed("background", "ink")}/>')
+
+
+class Across:
+    """Draws onto a Canvas with x and y swapped, for portrait maps. The layout works in its own coordinates, where x
+    runs along the pipeline and y across it; this turns them into the page's, where the pipeline runs downwards.
+    Only shapes go through here: text is placed by the renderer, which knows which way up it should be."""
+
+    def __init__(self, cv):
+        self.cv = cv
+
+    def polyline(self, pts, color, desc, casing_pts=None, **kw):
+        flip = [(y, x) for x, y in pts]
+        self.cv.polyline(flip, color, desc, casing_pts=None if casing_pts is None else [(y, x) for x, y in casing_pts],
+                         **kw)
+
+    def station(self, x, y, members, optional=False, desc=""):
+        self.cv.station(y, x, members, optional, desc)
+
+    def pill(self, x, y1, y2, members, w=26, desc=""):
+        self.cv.pill_across(x, y1, y2, members, w, desc)
+
+    def file_icon(self, cx, cy, tag, color, desc):
+        self.cv.file_icon(cy, cx, tag, color, desc)       # the icon itself stays upright
 
 
 def rounded_path(pts, r):

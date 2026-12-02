@@ -59,6 +59,7 @@ footnote: "One line of explanation under the legend."
 | `footnote` | One line of explanation under the legend |
 | `palette` | Line colours: a palette name such as `tol-bright`, or a list of colours (see [below](#colour-palettes)) |
 | `theme` | `light` (default), `dark`, or `auto` to follow the viewer's light/dark setting (see [below](#themes)) |
+| `orientation` | `landscape` (default), or `portrait` to run the map down the page (see [Portrait maps](../guide/layout.md#portrait-maps)) |
 | `style` | Overrides for the default look (see [below](#style)) |
 
 ## Trunk
@@ -67,7 +68,7 @@ footnote: "One line of explanation under the legend."
 |---|---|
 | `stations` | The trunk's stations, drawn as pills spanning its lines |
 | `lines` | The line IDs that run along the trunk, top to bottom |
-| `labels: above` | Put the trunk's station labels above it |
+| `labels: above` | Put the trunk's station labels above it (left of it on a [portrait](../guide/layout.md#portrait-maps) map) |
 | `split_gap` | Extra space before the lines split apart |
 | `branch_gap` | Extra space before the first station after the split |
 
@@ -77,11 +78,11 @@ footnote: "One line of explanation under the legend."
 |---|---|
 | `name` | The name shown in the legend (defaults to the line ID) |
 | `color` | Line colour (defaults to the next [palette](#colour-palettes) colour) |
-| `row` | Vertical position. Negative is above the trunk, positive below, and fractions are fine |
+| `row` | Vertical position (horizontal on a [portrait](../guide/layout.md#portrait-maps) map). Negative is above the trunk, positive below, and fractions are fine |
 | `optional: true` | Draw the line dashed, and add "(optional)" to its legend entry |
 | `from` | Where the line starts: a trunk station's name, `input`, or `{line, station}` to make it a branch |
 | `to` | Where the line ends: `terminus`, or `{line, station}` to join another line. By default it just stops |
-| `stations` | The line's stations, left to right |
+| `stations` | The line's stations, left to right (top to bottom on a [portrait](../guide/layout.md#portrait-maps) map) |
 
 ## Stations
 
@@ -89,20 +90,20 @@ footnote: "One line of explanation under the legend."
 |---|---|
 | `name`, `tool` | The label, and the smaller grey text under it |
 | `optional: true` | Dashed station circle, with "optional" added to the tool text |
-| `x` | Exact horizontal position |
+| `x` | Exact position along the map: horizontal, or vertical on a [portrait](../guide/layout.md#portrait-maps) map |
 | `gap` | Extra space before this station |
-| `label: above` / `below` | Which side the label goes on. By default it goes away from the trunk (or, on a branch, away from its parent line), and moves to the other side if a line is in the way |
-| `outputs` | File icons: a list of `{file, label, color, dx, dy, label_side}` |
-| `feeds` | A list of `{line, station}` that this step also feeds into. The target has to be further right, on a different line |
+| `label: above` / `below` | Which side the label goes on. By default it goes away from the trunk (or, on a branch, away from its parent line), and moves to the other side if a line is in the way. On a [portrait](../guide/layout.md#portrait-maps) map, `above` is the left and `below` the right |
+| `outputs` | File icons: a list of `{file, label, color, dx, dy, label_side}`. `dx` and `dy` move the icon right and down on the page, on a [portrait](../guide/layout.md#portrait-maps) map too |
+| `feeds` | A list of `{line, station}` that this step also feeds into. The target has to be further along the map, on a different line |
 
 ## Terminus
 
 | Key | Meaning |
 |---|---|
 | `name`, `sublabel` | The end station's label |
-| `row` | Vertical position |
+| `row` | Vertical position (horizontal on a [portrait](../guide/layout.md#portrait-maps) map) |
 | `file` | Draw an output icon with this file type |
-| `x` | Exact horizontal position |
+| `x` | Exact position along the map: horizontal, or vertical on a [portrait](../guide/layout.md#portrait-maps) map |
 | `outputs` | Extra file icons, as for stations |
 
 ## Style
@@ -114,9 +115,9 @@ Anything under `style` overrides these defaults:
 | `font` | `'Helvetica Neue', Helvetica, Arial, sans-serif` | Font family |
 | `line_width` | `7` | Width of every line |
 | `gap` | `10` | Spacing between parallel lines on the trunk |
-| `spacing` | `170` | Distance between trunk stations |
-| `branch_spacing` | `140` | Distance between stations on a branch |
-| `row_height` | `130` | Vertical distance per row |
+| `spacing` | `170` (`110` portrait) | Distance between trunk stations |
+| `branch_spacing` | `140` (`100` portrait) | Distance between stations on a branch |
+| `row_height` | `130` (`230` portrait) | Distance per row. On a portrait map, rows are also spaced far enough apart for the labels between them |
 | `corner` | `22` | Corner radius of 90° bends |
 | `dash` | `16 9` | Dash pattern for optional lines |
 | `margin` | `48` | Space around the map |
