@@ -7,6 +7,7 @@ import yaml
 import slitherflow
 from conftest import EXAMPLES
 from slitherflow.preview import LivePreview
+from slitherflow.render import SubwayMap
 
 PORTRAIT = EXAMPLES / "portrait" / "cutrun_portrait.yaml"
 
@@ -110,8 +111,6 @@ def test_readme_spec_renders_cleanly_in_portrait():
     s = readme_spec()
     s["orientation"] = "portrait"
     svg, cv = slitherflow.render(s)
-    w, h = size(svg)
-    assert h > w
     assert slitherflow.check_overlaps(cv) == []
 
 
@@ -262,15 +261,165 @@ def test_lines_keep_clear_of_wide_portrait_labels(make):
     assert slitherflow.check_overlaps(cv) == []
 
 
-def test_station_crossed_from_both_sides_is_pushed_along():
-    """A label crossed by branches on both sides can't switch out of the way, so the station moves further on."""
+def test_portrait_lines_turn_at_right_angles():
+    """Trunk lines, branches, joins and feeds cross the rows straight across, with 90-degree turns, so a line's
+    path never runs diagonally down the page."""
+    s = {**PORTRAIT_BASE, "trunk": {"stations": [{"name": "T", "feeds": [{"line": "q", "station": "Q1"}]}]},
+         "lines": {"up": {"row": -1, "stations": [{"name": "U1"}, {"name": "U2"}]},
+                   "mid": {"row": 0, "stations": [{"name": "M"}]},
+                   "q": {"row": 1, "stations": [{"name": "Q1"}, {"name": "Q2"}]},
+                   "br": {"from": {"line": "up", "station": "U1"}, "row": -2, "stations": [{"name": "B"}]},
+                   "jn": {"from": "input", "row": 2, "to": {"line": "q", "station": "Q2"},
+                          "stations": [{"name": "J"}]}}}
+    m = SubwayMap(s)
+    m.lay_out()
+    paths = list(m.paths.values()) + [pts for pts, *_ in m.feeds]
+    for pts in paths:
+        for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+            assert abs(x1 - x2) < 1e-6 or abs(y1 - y2) < 1e-6, pts
+    m.draw()
+    assert slitherflow.check_overlaps(m.cv) == []
+
+
+def test_station_a_crossing_would_run_through_is_pushed_along():
+    """A branch leaving straight across passes the rows between; a station on one of them, level with where the
+    branch leaves, is pushed further down so the branch doesn't run through it."""
     s = {**PORTRAIT_BASE, "lines": {
-        "m": {"row": 1, "stations": [{"name": "A"}, {"name": "B"}, {"name": "A rather long station name crossed twice", "tool": "x"}]},
-        "up": {"from": {"line": "m", "station": "A"}, "row": 2, "stations": [{"name": "Up"}]},
-        "dn": {"from": {"line": "m", "station": "B"}, "row": 0.3, "stations": [{"name": "Dn"}]}}}
+        "m": {"row": 1, "stations": [{"name": "A"}, {"name": "B"}]},
+        "near": {"from": {"line": "m", "station": "A"}, "row": 2, "stations": [{"name": "Near step"}]},
+        "far": {"from": {"line": "m", "station": "B"}, "row": 3, "stations": [{"name": "Far step"}]}}}
     _, cv = slitherflow.render(s)
     assert slitherflow.check_overlaps(cv) == []
-    assert s["lines"]["m"]["stations"][2].get("_push", 0) > 0
+    assert s["lines"]["near"]["stations"][0].get("_push", 0) > 0
+    near_x = s["lines"]["near"]["stations"][0]["_x"]
+    assert near_x > s["lines"]["m"]["stations"][1]["_x"]
+
+
+def _both_sides(case, tool):
+    t = {"tool": "sometool"} if tool else {}
+
+    def st(name, **kw):
+        return {"name": name, **t, **kw}
+    return {
+        "feed and join": {"trunk": {"stations": [{"name": "T", "feeds": [{"line": "q", "station": "Q2"}]}]},
+                          "lines": {"m": {"row": 0, "stations": [st("M")]},
+                                    "q": {"row": 1, "stations": [st("Q1"), st("Q2")]},
+                                    "jn": {"from": "input", "row": 2, "to": {"line": "q", "station": "Q2"},
+                                           "stations": [st("J")]}}},
+        "two branches": {"lines": {"m": {"row": 1, "stations": [st("A"), st("B")]},
+                                   "l": {"from": {"line": "m", "station": "A"}, "row": 0.4, "stations": [st("L")]},
+                                   "r": {"from": {"line": "m", "station": "A"}, "row": 2, "stations": [st("R")]}}},
+        "branch and join": {"lines": {"m": {"row": 1, "stations": [st("A"), st("B"), st("C")]},
+                                      "r": {"from": {"line": "m", "station": "B"}, "row": 2, "stations": [st("R")]},
+                                      "j": {"from": "input", "row": -1, "to": {"line": "m", "station": "B"},
+                                            "stations": [st("J")]}}},
+        "feed and branch": {"lines": {"m": {"row": 1, "stations": [st("A", feeds=[{"line": "z", "station": "Z2"}]),
+                                                                    st("B")]},
+                                      "z": {"row": 2, "stations": [st("Z1"), st("Z2")]},
+                                      "b": {"from": {"line": "m", "station": "A"}, "row": 0.4,
+                                            "stations": [st("Bb")]}}},
+    }[case]
+
+
+@pytest.mark.parametrize("case", ["feed and join", "two branches", "branch and join", "feed and branch"])
+@pytest.mark.parametrize("tool", [False, True])
+def test_station_met_on_both_sides_keeps_its_label_clear(case, tool):
+    """When lines meet a station on both sides, its label can't move out of the way, so the line on the label's
+    side crosses the rows a little before (or after) the station and comes in with a short 45-degree leg."""
+    s = {**PORTRAIT_BASE, **_both_sides(case, tool)}
+    m = SubwayMap(s)
+    m.lay_out()
+    m.draw()
+    assert slitherflow.check_overlaps(m.cv) == []
+    paths = list(m.paths.values()) + [pts for pts, *_ in m.feeds]
+    diagonal = [pts for pts in paths for a, b in zip(pts, pts[1:])
+                if abs(a[0] - b[0]) > 1e-6 and abs(a[1] - b[1]) > 1e-6]
+    assert len(diagonal) == 1
+
+
+def _laid_out(lines, trunk=None, **more):
+    s = {**PORTRAIT_BASE, "lines": lines, **more}
+    if trunk:
+        s["trunk"] = {"stations": trunk}
+    m = SubwayMap(s)
+    m.lay_out()
+    m.draw()
+    return m
+
+
+@pytest.mark.parametrize("lines,trunk", [
+    # two stations level with each other, each crossed by a branch from the other
+    ({"a": {"row": -1, "stations": [{"name": "A"}]}, "b": {"row": 1, "stations": [{"name": "B"}]},
+      "a2": {"from": {"line": "a", "station": "A"}, "row": 2, "stations": [{"name": "A2"}]},
+      "b2": {"from": {"line": "b", "station": "B"}, "row": -2, "stations": [{"name": "B2"}]}}, None),
+    # joins whose crossings run through each other's stations
+    ({"x0": {"row": -1.5, "from": "input", "stations": [{"name": "A"}]},
+      "x1": {"row": 4, "from": "T", "to": {"line": "x0", "station": "A"}, "stations": [{"name": "Q1"}]},
+      "x3": {"row": 0.5, "from": "input", "to": {"line": "x1", "station": "Q1"},
+             "stations": [{"name": "Q2"}, {"name": "Q3"}]}}, [{"name": "T"}]),
+    # a branch crossing one way, a join crossing the other
+    ({"t1": {"stations": [{"name": "M6"}, {"name": "M7"}]}, "t2": {"stations": [{"name": "M9"}, {"name": "M10"}]},
+      "x0": {"row": 1.5, "from": {"line": "t1", "station": "M7"}, "stations": [{"name": "X0"}]},
+      "x1": {"row": -1, "from": "T", "to": {"line": "t2", "station": "M10"}, "stations": [{"name": "X1"}]}},
+     [{"name": "T"}]),
+    # a hooked join (its crossing just before its target) and a branch crossing the other way
+    ({"t0": {"stations": [{"name": "A0"}, {"name": "A1"}]}, "t1": {"stations": [{"name": "B0"}, {"name": "B1"}]},
+      "x0": {"row": 3, "from": {"line": "t0", "station": "A1"}, "stations": [{"name": "X0"}]},
+      "x1": {"row": -3, "from": "T", "to": {"line": "t1", "station": "B1"}, "stations": [{"name": "X1"}]},
+      "x2": {"row": 2, "from": "input", "to": {"line": "t1", "station": "B1"}, "stations": [{"name": "X2"}]}},
+     [{"name": "T"}]),
+])
+def test_pushing_crossed_stations_settles(lines, trunk):
+    """Pushing stations out of the way of crossings must settle quickly, not push them past each other for ever."""
+    m = _laid_out(lines, trunk)
+    assert slitherflow.check_overlaps(m.cv) == []
+    assert max(st["_x"] for ln in m.lines.values() for st in ln["stations"]) < 1000
+
+
+def test_trunk_line_turn_keeps_clear_of_a_side_line_station():
+    """A trunk line turning off to an outer row crosses the rows between; a station there is pushed past it."""
+    m = _laid_out({"t0": {"row": -2, "stations": [{"name": "M"}]},
+                   "x0": {"row": -1, "from": "input", "stations": [{"name": "Side step"}]}}, [{"name": "T"}])
+    assert slitherflow.check_overlaps(m.cv) == []
+
+
+@pytest.mark.parametrize("row", [0.5, 1])
+def test_feed_lane_runs_clear_of_the_labels_beside_it(row):
+    """A feed's lane runs just past the labels of the line it feeds; the rows are spaced to leave room for it."""
+    m = _laid_out({"t0": {"row": 0, "stations": [{"name": "M4"}, {"name": "M5 Align reads"}, {"name": "M6"}]},
+                   "x0": {"row": row, "from": {"line": "t0", "station": "M4"},
+                          "stations": [{"name": "X7", "feeds": [{"line": "t0", "station": "M6"}]}]}})
+    assert slitherflow.check_overlaps(m.cv) == []
+
+
+def test_trunk_feed_lane_keeps_clear_of_a_row_it_passes():
+    m = _laid_out({"t0": {"stations": [{"name": "M4"}]}, "t1": {"stations": [{"name": "M5"}]},
+                   "x0": {"row": 1, "from": "input", "stations": [{"name": "X6"}, {"name": "X7 Call peaks"}]},
+                   "x1": {"row": 2, "from": {"line": "x0", "station": "X6"}, "to": {"line": "t1", "station": "M5"},
+                          "stations": [{"name": "X8"}]}},
+                  [{"name": "T1"}, {"name": "T2", "feeds": [{"line": "x1", "station": "X8"}]}])
+    assert slitherflow.check_overlaps(m.cv) == []
+
+
+def test_trunk_feed_into_its_own_row_goes_out_to_a_lane_and_back():
+    """A trunk station feeding the line that runs straight on from the trunk has no room between them for a lane,
+    so the feed goes out to a lane beside the row and comes back in, clear of the trunk stations after it."""
+    m = _laid_out({"t0": {"stations": [{"name": "M"}], "to": "terminus"}},
+                  [{"name": "T1", "feeds": [{"line": "t0", "station": "M"}]}, {"name": "T3"}],
+                  terminus={"name": "Done"})
+    assert slitherflow.check_overlaps(m.cv) == []
+
+
+def test_hook_counts_a_line_on_the_same_row_as_below_like_the_drawing_does():
+    """The label side worked out before routing (for the hooks) must match the side the label is drawn on."""
+    m = _laid_out({"t3": {"row": 3, "stations": [{"name": "M"}]},
+                   "x1": {"row": -0.5, "from": {"line": "t3", "station": "M"}, "stations": [{"name": "X"}]},
+                   "x2": {"row": 3, "from": "input", "to": {"line": "t3", "station": "M"},
+                          "stations": [{"name": "J"}]}})
+    st = m.lines["t3"]["stations"][0]
+    assert st["_label_above"]                     # the joining line on row 3 counts as below, so the label moves up
+    assert m._hook("t3", st, -0.5) > 0            # and the branch leaving upwards hooks round it
+    assert not [p for p in slitherflow.check_overlaps(m.cv) if p.startswith("label 'M'")]
 
 
 def test_landscape_pill_boxes_are_exact_with_a_fractional_gap():

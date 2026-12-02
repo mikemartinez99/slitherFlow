@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1534 1827" width="1534" height="1827">
-<rect width="1534" height="1827" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1534 1565" width="1534" height="1565">
+<rect width="1534" height="1565" fill="#ffffff"/>
 <g transform="translate(308.500,156.700)">
-<path d="M539.0,86.0 L966.0,86.0 Q988.0,86.0 988.0,108.0 L988.0,1353.2 Q988.0,1375.2 966.0,1375.2 L762.0,1375.2" fill="none" stroke="#56B4E9" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="16 9"/>
-<path d="M515.0,112.0 L515.0,538.0 Q515.0,560.0 530.6,575.6 L719.4,764.4 Q735.0,780.0 735.0,802.0 L735.0,1354.2" fill="none" stroke="#CC79A7" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M505.0,112.0 L505.0,538.0 Q505.0,560.0 505.0,582.0 L505.0,1060.1" fill="none" stroke="#E69F00" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M495.0,112.0 L495.0,538.0 Q495.0,560.0 479.4,575.6 L162.3,892.7 Q146.8,908.2 146.8,930.2 L146.8,1339.2 Q146.8,1361.2 168.8,1361.2 L708.0,1361.2" fill="none" stroke="#009E73" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M482.0,200.0 L-9.1,200.0 Q-31.1,200.0 -31.1,222.0 L-31.1,502.0 Q-31.1,524.0 -15.6,539.6 L497.0,1052.1" fill="none" stroke="#ffffff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M482.0,200.0 L-9.1,200.0 Q-31.1,200.0 -31.1,222.0 L-31.1,502.0 Q-31.1,524.0 -15.6,539.6 L497.0,1052.1" fill="none" stroke="#D55E00" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="16 9"/>
+<path d="M539.0,86.0 L966.0,86.0 Q988.0,86.0 988.0,108.0 L988.0,1091.0 Q988.0,1113.0 966.0,1113.0 L762.0,1113.0" fill="none" stroke="#56B4E9" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="16 9"/>
+<path d="M515.0,112.0 L515.0,555.0 Q515.0,577.0 537.0,577.0 L713.0,577.0 Q735.0,577.0 735.0,599.0 L735.0,1092.0" fill="none" stroke="#CC79A7" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M505.0,112.0 L505.0,555.0 Q505.0,577.0 505.0,599.0 L505.0,659.0" fill="none" stroke="#E69F00" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M495.0,112.0 L495.0,555.0 Q495.0,577.0 473.0,577.0 L168.8,577.0 Q146.8,577.0 146.8,599.0 L146.8,1077.0 Q146.8,1099.0 168.8,1099.0 L708.0,1099.0" fill="none" stroke="#009E73" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M482.0,200.0 L-9.1,200.0 Q-31.1,200.0 -31.1,222.0 L-31.1,637.0 Q-31.1,659.0 -9.1,659.0 L492.0,659.0" fill="none" stroke="#ffffff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M482.0,200.0 L-9.1,200.0 Q-31.1,200.0 -31.1,222.0 L-31.1,637.0 Q-31.1,659.0 -9.1,659.0 L492.0,659.0" fill="none" stroke="#D55E00" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="16 9"/>
 <rect x="482.0" y="187.0" width="46.0" height="26" rx="13.0" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
 <text x="539.0" y="198.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="start">Trimming</text>
 <text x="539.0" y="215.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">cutadapt</text>
@@ -19,27 +19,27 @@
 <rect x="482.0" y="517.0" width="46.0" height="26" rx="13.0" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
 <text x="539.0" y="528.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="start">Duplicates</text>
 <text x="539.0" y="545.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">Picard</text>
-<circle cx="146.8" cy="968.2" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2" stroke-dasharray="4 3"/>
-<text x="122.8" y="966.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="end">NFR fragments</text>
-<text x="122.8" y="983.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">samtools · optional</text>
-<circle cx="146.8" cy="1068.2" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
-<text x="122.8" y="1066.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="end">Peak calling</text>
-<text x="122.8" y="1083.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">MACS3</text>
-<circle cx="146.8" cy="1168.2" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
-<text x="122.8" y="1166.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="end">Peak filtering</text>
-<text x="122.8" y="1183.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">bedtools</text>
-<circle cx="146.8" cy="1268.2" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
-<text x="122.8" y="1266.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="end">FRiP</text>
-<text x="122.8" y="1283.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">samtools</text>
-<circle cx="505.0" cy="1060.1" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
-<text x="529.0" y="1058.1" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="start">Signal tracks</text>
-<text x="529.0" y="1075.1" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">deepTools bamCoverage</text>
-<circle cx="735.0" cy="968.2" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
-<text x="759.0" y="966.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="start">Fingerprints</text>
-<text x="759.0" y="983.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">deepTools</text>
-<circle cx="735.0" cy="1068.2" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
-<text x="759.0" y="1066.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="start">Fragment sizes</text>
-<text x="759.0" y="1083.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">deepTools</text>
+<circle cx="146.8" cy="706.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2" stroke-dasharray="4 3"/>
+<text x="122.8" y="704.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="end">NFR fragments</text>
+<text x="122.8" y="721.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">samtools · optional</text>
+<circle cx="146.8" cy="806.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="122.8" y="804.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="end">Peak calling</text>
+<text x="122.8" y="821.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">MACS3</text>
+<circle cx="146.8" cy="906.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="122.8" y="904.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="end">Peak filtering</text>
+<text x="122.8" y="921.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">bedtools</text>
+<circle cx="146.8" cy="1006.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="122.8" y="1004.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="end">FRiP</text>
+<text x="122.8" y="1021.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">samtools</text>
+<circle cx="505.0" cy="659.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="529.0" y="657.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="start">Signal tracks</text>
+<text x="529.0" y="674.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">deepTools bamCoverage</text>
+<circle cx="735.0" cy="659.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="759.0" y="657.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="start">Fingerprints</text>
+<text x="759.0" y="674.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">deepTools</text>
+<circle cx="735.0" cy="759.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="759.0" y="757.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="start">Fragment sizes</text>
+<text x="759.0" y="774.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">deepTools</text>
 <circle cx="-31.1" cy="365.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
 <text x="-55.1" y="363.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="end">Spike-in alignment</text>
 <text x="-55.1" y="380.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">Bowtie2</text>
@@ -51,58 +51,58 @@
 <text x="1012.0" y="266.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">EpiCypher kits</text>
 <circle cx="988.0" cy="372.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
 <text x="1012.0" y="377.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="start">Barcode summary</text>
-<rect x="703.0" y="1350.2" width="64.0" height="36" rx="18.0" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
-<text x="735.0" y="1416.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#1f2328" text-anchor="middle">MultiQC</text>
-<text x="735.0" y="1435.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">QC report</text>
+<rect x="703.0" y="1088.0" width="64.0" height="36" rx="18.0" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="735.0" y="1154.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#1f2328" text-anchor="middle">MultiQC</text>
+<text x="735.0" y="1173.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">QC report</text>
 <path d="M482.0,41.0 H515.0 L528.0,54.0 V99.0 H482.0 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
 <path d="M515.0,41.0 V54.0 H528.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
 <rect x="477.0" y="68.0" width="56.0" height="18" rx="3" fill="#57606a"/>
 <text x="505.0" y="82.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">FASTQ</text>
 <text x="505.0" y="13.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">Input</text>
 <text x="505.0" y="29.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">Paired-end</text>
-<path d="M481.0,530.0 L453.0,530.0" fill="none" stroke="#8c959f" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>
-<path d="M403.0,501.0 H436.0 L449.0,514.0 V559.0 H403.0 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
-<path d="M436.0,501.0 V514.0 H449.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
-<rect x="398.0" y="528.0" width="56.0" height="18" rx="3" fill="#E69F00"/>
-<text x="426.0" y="542.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">BAM</text>
-<text x="392.0" y="534.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">Filtered</text>
-<text x="392.0" y="550.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">alignments</text>
-<path d="M159.8,1168.2 L181.8,1168.2" fill="none" stroke="#8c959f" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>
-<path d="M185.8,1139.2 H218.8 L231.8,1152.2 V1197.2 H185.8 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
-<path d="M218.8,1139.2 V1152.2 H231.8" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
-<rect x="180.8" y="1166.2" width="56.0" height="18" rx="3" fill="#009E73"/>
-<text x="208.8" y="1180.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">BED</text>
-<text x="242.8" y="1164.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">Filtered</text>
-<text x="242.8" y="1180.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">peaks</text>
-<path d="M505.0,1073.1 L505.0,1127.1" fill="none" stroke="#8c959f" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>
-<path d="M482.0,1131.1 H515.0 L528.0,1144.1 V1189.1 H482.0 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
-<path d="M515.0,1131.1 V1144.1 H528.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
-<rect x="477.0" y="1158.1" width="56.0" height="18" rx="3" fill="#E69F00"/>
-<text x="505.0" y="1172.1" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">bigWig</text>
-<text x="539.0" y="1156.1" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">Normalized</text>
-<text x="539.0" y="1172.1" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">coverage</text>
-<path d="M735.0,1444.2 L735.0,1452.2" fill="none" stroke="#8c959f" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>
-<path d="M712.0,1456.2 H745.0 L758.0,1469.2 V1514.2 H712.0 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
-<path d="M745.0,1456.2 V1469.2 H758.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
-<rect x="707.0" y="1483.2" width="56.0" height="18" rx="3" fill="#CC79A7"/>
-<text x="735.0" y="1497.2" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">HTML</text>
+<path d="M484.4,520.8 L453.0,493.5" fill="none" stroke="#8c959f" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>
+<path d="M403.0,441.0 H436.0 L449.0,454.0 V499.0 H403.0 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M436.0,441.0 V454.0 H449.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<rect x="398.0" y="468.0" width="56.0" height="18" rx="3" fill="#E69F00"/>
+<text x="426.0" y="482.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">BAM</text>
+<text x="392.0" y="474.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">Filtered</text>
+<text x="392.0" y="490.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">alignments</text>
+<path d="M159.8,906.0 L181.8,906.0" fill="none" stroke="#8c959f" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>
+<path d="M185.8,877.0 H218.8 L231.8,890.0 V935.0 H185.8 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M218.8,877.0 V890.0 H231.8" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<rect x="180.8" y="904.0" width="56.0" height="18" rx="3" fill="#009E73"/>
+<text x="208.8" y="918.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">BED</text>
+<text x="242.8" y="902.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">Filtered</text>
+<text x="242.8" y="918.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">peaks</text>
+<path d="M505.0,672.0 L505.0,726.0" fill="none" stroke="#8c959f" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>
+<path d="M482.0,730.0 H515.0 L528.0,743.0 V788.0 H482.0 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M515.0,730.0 V743.0 H528.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<rect x="477.0" y="757.0" width="56.0" height="18" rx="3" fill="#E69F00"/>
+<text x="505.0" y="771.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">bigWig</text>
+<text x="539.0" y="755.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">Normalized</text>
+<text x="539.0" y="771.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">coverage</text>
+<path d="M735.0,1182.0 L735.0,1190.0" fill="none" stroke="#8c959f" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>
+<path d="M712.0,1194.0 H745.0 L758.0,1207.0 V1252.0 H712.0 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M745.0,1194.0 V1207.0 H758.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<rect x="707.0" y="1221.0" width="56.0" height="18" rx="3" fill="#CC79A7"/>
+<text x="735.0" y="1235.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">HTML</text>
 </g>
 <text x="48.0" y="56.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="30" font-weight="700" fill="#1f2328" text-anchor="start">GDSC-CUT&amp;RUN pipeline</text>
 <text x="48.0" y="84.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">v1.0  ·  Snakemake  ·  Dartmouth Genomic Data Science Core</text>
-<line x1="48" y1="1697.0" x2="1485.8" y2="1697.0" stroke="#d0d7de" stroke-width="1.5"/>
-<line x1="48" y1="1733.0" x2="94" y2="1733.0" stroke="#009E73" stroke-width="7" stroke-linecap="round"/>
-<text x="106.0" y="1738.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Peak calling</text>
-<line x1="225.04000000000002" y1="1733.0" x2="271.04" y2="1733.0" stroke="#E69F00" stroke-width="7" stroke-linecap="round"/>
-<text x="283.0" y="1738.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Signal tracks</text>
-<line x1="409.5" y1="1733.0" x2="455.5" y2="1733.0" stroke="#CC79A7" stroke-width="7" stroke-linecap="round"/>
-<text x="467.5" y="1738.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Quality control</text>
-<line x1="608.8" y1="1733.0" x2="654.8" y2="1733.0" stroke="#D55E00" stroke-width="7" stroke-linecap="round" stroke-dasharray="16 9"/>
-<text x="666.8" y="1738.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Spike-in normalization (optional)</text>
-<line x1="941.66" y1="1733.0" x2="987.66" y2="1733.0" stroke="#56B4E9" stroke-width="7" stroke-linecap="round" stroke-dasharray="16 9"/>
-<text x="999.7" y="1738.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">EpiCypher dNuc counting (optional)</text>
-<circle cx="1291.94" cy="1733.0" r="9" fill="#ffffff" stroke="#1f2328" stroke-width="3"/>
-<text x="1308.9" y="1738.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Step</text>
-<circle cx="58" cy="1763.0" r="9" fill="#ffffff" stroke="#1f2328" stroke-width="3" stroke-dasharray="4 3"/>
-<text x="75.0" y="1768.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Optional step</text>
-<text x="48.0" y="1797.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">Optional lines and steps are switched on in config.yaml (use_spikeins, use_nfr, kit_type + dnuc_included). Shared steps run on every sample; peaks are called for targets and positive controls with a peak_type.</text>
+<line x1="48" y1="1434.7" x2="1485.8" y2="1434.7" stroke="#d0d7de" stroke-width="1.5"/>
+<line x1="48" y1="1470.7" x2="94" y2="1470.7" stroke="#009E73" stroke-width="7" stroke-linecap="round"/>
+<text x="106.0" y="1475.7" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Peak calling</text>
+<line x1="225.04000000000002" y1="1470.7" x2="271.04" y2="1470.7" stroke="#E69F00" stroke-width="7" stroke-linecap="round"/>
+<text x="283.0" y="1475.7" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Signal tracks</text>
+<line x1="409.5" y1="1470.7" x2="455.5" y2="1470.7" stroke="#CC79A7" stroke-width="7" stroke-linecap="round"/>
+<text x="467.5" y="1475.7" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Quality control</text>
+<line x1="608.8" y1="1470.7" x2="654.8" y2="1470.7" stroke="#D55E00" stroke-width="7" stroke-linecap="round" stroke-dasharray="16 9"/>
+<text x="666.8" y="1475.7" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Spike-in normalization (optional)</text>
+<line x1="941.66" y1="1470.7" x2="987.66" y2="1470.7" stroke="#56B4E9" stroke-width="7" stroke-linecap="round" stroke-dasharray="16 9"/>
+<text x="999.7" y="1475.7" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">EpiCypher dNuc counting (optional)</text>
+<circle cx="1291.94" cy="1470.7" r="9" fill="#ffffff" stroke="#1f2328" stroke-width="3"/>
+<text x="1308.9" y="1475.7" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Step</text>
+<circle cx="58" cy="1500.7" r="9" fill="#ffffff" stroke="#1f2328" stroke-width="3" stroke-dasharray="4 3"/>
+<text x="75.0" y="1505.7" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Optional step</text>
+<text x="48.0" y="1534.7" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">Optional lines and steps are switched on in config.yaml (use_spikeins, use_nfr, kit_type + dnuc_included). Shared steps run on every sample; peaks are called for targets and positive controls with a peak_type.</text>
 </svg>
