@@ -244,7 +244,8 @@ PAGE = """<!doctype html>
   html, body { height: 100%; }
   body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  #map { position: relative; flex: 1; min-height: 240px; overflow: hidden; touch-action: none; cursor: grab; }
+  #map { position: relative; flex: 1; min-height: 240px; overflow: hidden; touch-action: none; cursor: grab;
+         user-select: none; -webkit-user-select: none; }
   #map.dragging { cursor: grabbing; }
   #map svg { display: block; width: 100%; height: 100%; }
   #zoom { position: absolute; top: 12px; right: 12px; display: flex; gap: 4px; }
@@ -288,6 +289,7 @@ __PANELS__
 <script>
 (() => {
   const panel = document.getElementById("panel");
+  const pointers = new Map();                          // pointers down on the map (see the zoom code below)
   let pinned = null, shown = null;
   function show(g, x, y) {
     if (shown !== g) {
@@ -315,11 +317,12 @@ __PANELS__
     shown = pinned = null;
   }
   document.querySelectorAll(".sf-hot").forEach(g => {
-    g.addEventListener("mouseenter", e => { if (!pinned) show(g, e.clientX, e.clientY); });
-    g.addEventListener("mousemove", e => { if (!pinned) place(e.clientX, e.clientY); });
+    g.addEventListener("mouseenter", e => { if (!pinned && !pointers.size) show(g, e.clientX, e.clientY); });
+    g.addEventListener("mousemove", e => { if (!pinned && !pointers.size) show(g, e.clientX, e.clientY); });
     g.addEventListener("mouseleave", () => { if (!pinned) hide(); });
     g.addEventListener("click", e => {
       e.stopPropagation();
+      if (e.detail > 1) return;                        // the second click of a double-click
       if (pinned === g) { hide(); return; }
       pin(g, e.clientX, e.clientY);
     });
@@ -366,9 +369,11 @@ __PANELS__
   svg.removeAttribute("width");
   svg.removeAttribute("height");
   const back = svg.querySelector("rect");                // the map's background, to fill the space around it
-  if (back) map.style.background = getComputedStyle(back).fill;
+  const paint = () => { if (back) map.style.background = getComputedStyle(back).fill; };
+  paint();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paint);   // a `theme: auto` map
   function fitBox() {                                    // the whole map, widened to the window's shape
-    const r = map.getBoundingClientRect(), aspect = r.width / Math.max(1, r.height);
+    const r = map.getBoundingClientRect(), aspect = Math.max(1, r.width) / Math.max(1, r.height);
     let w = whole.w, h = whole.h;
     if (w / h < aspect) w = h * aspect; else h = w / aspect;
     return {x: whole.x - (w - whole.w) / 2, y: whole.y - (h - whole.h) / 2, w, h};
@@ -403,13 +408,20 @@ __PANELS__
   }
   function reset() { fit = fitBox(); vb = {...fit}; apply(); }
   reset();
-  addEventListener("resize", () => {                     // keep the zoom and the centre
+  new ResizeObserver(() => {                             // keep the zoom and the centre
     const z = fit.w / vb.w, cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2;
     fit = fitBox();
     vb = {w: fit.w / z, h: fit.h / z};
     vb.x = cx - vb.w / 2;
     vb.y = cy - vb.h / 2;
     apply();
+  }).observe(map);
+  let gesture = 1;                                       // Safari sends a trackpad pinch as gesture events
+  map.addEventListener("gesturestart", e => { e.preventDefault(); gesture = 1; });
+  map.addEventListener("gesturechange", e => {
+    e.preventDefault();
+    zoomAt(e.clientX, e.clientY, e.scale / gesture);
+    gesture = e.scale;
   });
   document.getElementById("zoom-in").addEventListener("click", e => { e.stopPropagation(); zoomCentre(1.5); });
   document.getElementById("zoom-out").addEventListener("click", e => { e.stopPropagation(); zoomCentre(1 / 1.5); });
@@ -432,9 +444,9 @@ __PANELS__
     zoomAt(e.clientX, e.clientY, e.shiftKey ? 1 / 2 : 2);
   });
   // Dragging with a mouse, a pen or one finger pans; two fingers pinch to zoom
-  const pointers = new Map();
   let dragged = false, pinch = null;
   map.addEventListener("pointerdown", e => {
+    dragged = false;                                   // a touch drag isn't followed by a click to clear it
     if (e.target.closest("#zoom") || (e.pointerType === "mouse" && e.button !== 0)) return;
     pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
     dragged = false;
@@ -446,6 +458,7 @@ __PANELS__
   map.addEventListener("pointermove", e => {
     const last = pointers.get(e.pointerId);
     if (!last) return;
+    if (e.pointerType === "mouse" && !e.buttons) { lift(e); return; }   // released outside the map
     const now = {x: e.clientX, y: e.clientY};
     if (pointers.size === 1) {
       if (!dragged && Math.hypot(now.x - last.x, now.y - last.y) < 4) return;   // a click, so far
@@ -469,6 +482,7 @@ __PANELS__
     pointers.delete(e.pointerId);
     if (pointers.size < 2) pinch = null;
     if (!pointers.size) map.classList.remove("dragging");
+    if (dragged) setTimeout(() => { dragged = false; }, 0);   // after the click that ends the drag, if any
   }
   map.addEventListener("pointerup", lift);
   map.addEventListener("pointercancel", lift);
@@ -483,7 +497,7 @@ __PANELS__
   });
   map.addEventListener("focusin", e => {                 // bring a station reached with Tab into view
     const g = e.target.closest && e.target.closest(".sf-hot");
-    if (!g) return;
+    if (!g || !g.matches(":focus-visible")) return;      // not the focus a mouse press gives
     const b = g.getBBox();
     if (b.x < vb.x || b.y < vb.y || b.x + b.width > vb.x + vb.w || b.y + b.height > vb.y + vb.h) {
       vb.x = b.x + b.width / 2 - vb.w / 2;
