@@ -195,7 +195,7 @@ slitherflow render my-pipeline_subway.yaml --html --project path/to/pipeline
 slitherflow auto path/to/pipeline --html          # auto already knows where the pipeline is
 ```
 
-- **What the page shows:** each rule's code as written, with its file and line. If the rule runs a `script:`, the page shows the script too.
+- **What the page shows:** each rule's code as written, with its file and line. If the rule runs a `script:`, the page shows the script too. For a rule made with `use rule a as b with:`, the page also shows rule `a`. Rules that only exist inside a `module` (`use rule * from other_workflow`) aren't found.
 - **How stations find their rule:** by their `rule:` key, which drafts now fill in:
 
     ```yaml

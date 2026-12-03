@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import __version__
 from .draft import spec_from_rulegraph
+from .interactive import rule_sources
 from .maps import RsvgMissing, draw
 from .preview import serve
 from .rulegraph import rulegraph_from_project
@@ -37,6 +38,10 @@ def render_file(spec_path, out, png=False, pdf=False, strict=False, palette=None
                 html=False, project=None):
     """Draw a spec file to SVG (and PNG / PDF / HTML), then report overlaps. --palette, --theme and --portrait win
     over the spec's own. The HTML page takes its rule code from `project` (default: the spec's folder)."""
+    if html:                                        # check before writing anything
+        project = Path(project) if project else Path(spec_path).resolve().parent
+        if not project.is_dir():
+            sys.exit(f"project directory not found: {project}")
     m = draw(spec_path, palette=palette, theme=theme, orientation=orientation)
     out = Path(out) if out else Path(spec_path).with_suffix(".svg")
     print(f"wrote {m.save(out)}")
@@ -47,7 +52,7 @@ def render_file(spec_path, out, png=False, pdf=False, strict=False, palette=None
             except RsvgMissing as e:
                 print(e, file=sys.stderr)
     if html:
-        write_html(m, out.with_suffix(".html"), Path(project) if project else Path(spec_path).resolve().parent)
+        write_html(m, out.with_suffix(".html"), project)
     problems = m.problems
     if problems:
         print(f"\n{len(problems)} possible overlap(s):", file=sys.stderr)
@@ -61,11 +66,14 @@ def render_file(spec_path, out, png=False, pdf=False, strict=False, palette=None
 
 
 def write_html(m, out, project):
-    if not project.is_dir():
-        sys.exit(f"project directory not found: {project}")
-    with_code, without, missing = m.rules(project)
-    print(f"wrote {m.save(out, project=project)} (rule code for {len(with_code)} of "
+    sources = rule_sources(project)
+    with_code, without, missing = m.rules(project, sources)
+    print(f"wrote {m.save(out, project=project, sources=sources)} (rule code for {len(with_code)} of "
           f"{len(with_code) + len(without)} stations)")
+    if not sources:
+        print(f"  no Snakefile or .smk file with rules found in {project}: pass the pipeline's folder with "
+              f"--project", file=sys.stderr)
+        return
     for name, rule in missing:
         print(f"  - station '{name}': no rule '{rule}' in {project}", file=sys.stderr)
     named = {name for name, _ in missing}

@@ -746,7 +746,7 @@ class SubwayMap:
             key = ("trunk", st["name"])
             leaving = [l for l in lines if lines[l]["from"] == st["name"]]
             above = st["_label_above"] = self._trunk_label_above(st, key, leaving)
-            self.cv.step = (key, st["name"], st.get("rule"))
+            self.cv.step = (id(st), st["name"], st.get("rule"))
             self.g.pill(st["_x"], self.trunk_top, self.trunk_bottom,
                          self.trunk_lines + leaving + self.feeds_touching.get(key, []), desc=f"station '{st['name']}'")
             self._draw_label(st["_x"], self.trunk_top if above else self.trunk_bottom, st, above)
@@ -769,7 +769,7 @@ class SubwayMap:
                 joiners = [l for l, o in lines.items() if o.get("_joins") == key]
                 leavers = [l for l, o in lines.items()
                            if is_branch(o) and (o["from"]["line"], o["from"]["station"]) == key]
-                self.cv.step = (key, st["name"], st.get("rule"))
+                self.cv.step = (id(st), st["name"], st.get("rule"))
                 self.g.station(st["_x"], st["_y"], {lid, *joiners, *leavers, *self.feeds_touching.get(key, [])},
                                 st.get("optional", False), desc=f"station '{st['name']}'")
                 above = self._line_label_above(ln, st, key, joiners + leavers)
@@ -848,7 +848,7 @@ class SubwayMap:
             return
         tx, ty, w, half = self.terminus_x, self.terminus_y, self.terminus_width, self.terminus_half_height
         desc = f"label '{term['name']}'"
-        self.cv.step = (("terminus",), term["name"], term.get("rule"))
+        self.cv.step = (id(term), term["name"], term.get("rule"))
         self.g.pill(tx, ty - half, ty + half, self.lines_into_terminus, w=w, desc=f"station '{term['name']}'")
         self.cv.terminus = f"station '{term['name']}'"
         if self.portrait:                                  # under the pill, which ends the map

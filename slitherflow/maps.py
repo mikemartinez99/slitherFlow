@@ -18,6 +18,7 @@ from pathlib import Path
 import yaml
 
 from .interactive import html_page, match_rules, rule_sources
+from .style import DEFAULT_THEME
 from .overlaps import check_overlaps
 from .render import render
 
@@ -66,23 +67,25 @@ class Map:
     def _repr_svg_(self):
         return self.svg
 
-    def rules(self, project):
+    def rules(self, project, sources=None):
         """How the stations match the rules in a Snakemake project: (stations with code, stations without,
-        [(station, rule)] for `rule:` keys that name no rule in the project)."""
-        found, missing = match_rules(self.canvas.hotspots, rule_sources(project))
+        [(station, rule)] for `rule:` keys that name no rule in the project). `sources` saves reading the project
+        again, if you already have its `rule_sources`."""
+        found, missing = match_rules(self.canvas.hotspots, rule_sources(project) if sources is None else sources)
         with_code = [name for name, rule in found.values() if rule]
         return with_code, [name for name, rule in found.values() if not rule], missing
 
-    def html(self, project, title=None):
+    def html(self, project, sources=None):
         """The map as a self-contained HTML page: hovering over a station shows its rule from the Snakemake
         project at `project` (a folder holding the Snakefile, or workflow/Snakefile)."""
-        return html_page(self, rule_sources(project), title or self.title)
+        return html_page(self, rule_sources(project) if sources is None else sources, self.title,
+                         self.spec.get("theme", DEFAULT_THEME))
 
     @property
     def title(self):
-        return self.spec.get("title") or "slitherFlow map"
+        return str(self.spec.get("title") or "slitherFlow map")
 
-    def save(self, path, project=None):
+    def save(self, path, project=None, sources=None):
         """Write the map as .svg, .png, .pdf or .html (by the file's suffix). Returns the path. An .html page
         needs `project`, the Snakemake project to take each station's rule code from."""
         path = Path(path)
@@ -90,7 +93,7 @@ class Map:
         if suffix == ".html":
             if project is None:
                 raise ValueError("an .html map needs project=, the Snakemake project to take the rule code from")
-            path.write_text(self.html(project), encoding="utf-8")
+            path.write_text(self.html(project, sources), encoding="utf-8")
         elif suffix == ".svg":
             path.write_text(self.svg, encoding="utf-8")
         elif suffix in CONVERT_ARGS:

@@ -1,4 +1,5 @@
 """The interactive HTML page: hovering over a station shows the Snakemake rule behind it."""
+import os
 import re
 
 import pytest
@@ -108,7 +109,9 @@ def test_html_page_has_a_hover_area_and_a_panel_for_each_matched_station(project
     assert "<title>Toy</title>" in page
 
 
-def test_rule_keys_and_hover_areas_leave_the_svg_unchanged():
+def test_rule_keys_leave_the_svg_unchanged():
+    """The `rule:` key only feeds the HTML page. (That the SVG matches main's is checked by hand against a main
+    checkout: the tests can't see main.)"""
     without_rules = yaml.safe_load(yaml.safe_dump(SPEC))
     for st in [*without_rules["trunk"]["stations"], *without_rules["lines"]["main"]["stations"]]:
         st.pop("rule", None)
@@ -118,22 +121,47 @@ def test_rule_keys_and_hover_areas_leave_the_svg_unchanged():
             slitherflow.draw(without_rules, orientation=orientation).svg
 
 
+def page_groups(page):
+    """{rule shown: [[rects (x0, y0, x1, y1)] of each hover area showing it]}, read back from the page."""
+    rule_of = dict(re.findall(r'<div hidden id="(sf-rule-\d+)"><div class="sf-head"><b>rule ([^<]+)</b>', page))
+    groups = {}
+    for pid, body in re.findall(r'<g class="sf-hot" data-panel="(sf-rule-\d+)"[^>]*>(.*?)</g>', page):
+        rects = [(float(x), float(y), float(x) + float(w), float(y) + float(h)) for x, y, w, h in
+                 re.findall(r'<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)"', body)]
+        groups.setdefault(rule_of[pid], []).append(rects)
+    return groups
+
+
+def inside(box, rects):
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    return any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in rects)
+
+
 @pytest.mark.parametrize("orientation", [None, "portrait"])
-def test_hover_areas_cover_their_station(orientation):
-    m = slitherflow.draw(SPEC, orientation=orientation)
-    cv = m.canvas
-    for box, members, desc in cv.stations:
-        name = desc.removeprefix("station '").removesuffix("'")
-        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-        assert any(n == name and b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b, _, n, _ in cv.hotspots), name
+def test_hover_areas_on_the_page_cover_their_station_and_label(project, orientation):
+    m = slitherflow.draw(SPEC, orientation=orientation)      # portrait maps are shifted under the title
+    groups = page_groups(m.html(project))
+    expect = {"Trim reads": "trim_reads", "Alignment": "align", "Count": "count", "All": "all"}
+    assert set(groups) == set(expect.values())
+    for name, rule in expect.items():
+        [rects] = groups[rule]
+        station = next(b for b, _, d in m.canvas.stations if d == f"station '{name}'")
+        label = next(b for b, d in m.canvas.texts if d == f"label '{name}'")
+        assert inside(station, rects) and inside(label, rects), name
 
 
 def test_two_stations_with_the_same_name_get_separate_hover_areas(project):
     spec = yaml.safe_load(yaml.safe_dump(SPEC))
     spec["lines"]["side"] = {"name": "Side", "row": 1, "from": "Trim reads", "to": "terminus",
                              "stations": [{"name": "Count", "rule": "trim_reads"}]}
-    page = slitherflow.draw(spec).html(project)
-    assert len(re.findall(r'<g class="sf-hot"', page)) == 5
+    groups = page_groups(slitherflow.draw(spec).html(project))
+    assert len(groups["count"]) == 1 and len(groups["trim_reads"]) == 2    # the second Count shows its rule:
+
+
+def test_a_rule_key_wins_over_a_matching_name(project):
+    spec = yaml.safe_load(yaml.safe_dump(SPEC))
+    spec["lines"]["main"]["stations"][0]["rule"] = "align"                 # the station is named "Count"
+    assert "count" not in page_groups(slitherflow.draw(spec).html(project))
 
 
 def test_save_html_needs_a_project(project, tmp_path):
@@ -171,3 +199,130 @@ def test_drafts_name_each_station_rule():
         rules[spec["terminus"]["name"]] = spec["terminus"]["rule"]
     assert all(isinstance(r, str) for r in rules.values())
     assert rules[slitherflow.pretty("trim_reads")] == "trim_reads"
+
+
+AWKWARD = '''\
+rule commented:
+    input: "a"
+# a comment at column 0, inside the rule
+    output: "b"
+    script:
+        "scripts/align.py"
+
+rule heredoc:
+    output: "c"
+    shell:
+        """
+cat <<EOF > {output}
+hello
+EOF
+        """
+
+rule bracket:
+    input: expand(
+        "x/{s}",
+        s=SAMPLES,
+)
+    output: "d"
+
+# --- a section comment that belongs to what follows ---
+checkpoint split:
+    output: directory("e")
+
+use rule bracket as bracket2 with:
+    output: "f"
+
+use rule commented as commented2
+'''
+
+
+@pytest.fixture
+def awkward(project):
+    (project / "Snakefile").write_text(AWKWARD, encoding="utf-8")
+    return rule_sources(project)
+
+
+def test_a_comment_at_column_0_does_not_end_a_rule(awkward):
+    assert awkward["commented"]["code"].endswith('"scripts/align.py"')
+    assert awkward["commented"]["script"][0] == "scripts/align.py"      # a `script:` path on the next line
+
+
+def test_a_heredoc_or_a_closing_bracket_at_column_0_does_not_end_a_rule(awkward):
+    assert awkward["heredoc"]["code"].endswith('"""') and "hello" in awkward["heredoc"]["code"]
+    assert awkward["bracket"]["code"].endswith('output: "d"')
+
+
+def test_a_comment_before_the_next_rule_is_left_out(awkward):
+    assert "section comment" not in awkward["bracket"]["code"]
+
+
+def test_checkpoints_and_use_rule_are_found(awkward):
+    assert awkward["split"]["code"].startswith("checkpoint split:")
+    assert awkward["bracket2"]["base"] == "bracket" and awkward["bracket2"]["code"].endswith('output: "f"')
+    assert awkward["commented2"]["code"] == "use rule commented as commented2"
+    assert awkward["commented2"]["script"][0] == "scripts/align.py"     # the script of the rule it's made from
+
+
+def test_a_use_rule_panel_shows_the_rule_it_is_made_from(project, awkward):
+    spec = {"trunk": {"stations": [{"name": "B2", "rule": "bracket2"}], "lines": []}}
+    page = slitherflow.draw(spec).html(project)
+    assert "made from rule bracket" in page and "s=SAMPLES" in page
+
+
+def test_a_long_script_is_cut_short(project):
+    (project / "scripts" / "align.py").write_text("x = 1\n" * 1000, encoding="utf-8")
+    _, text, cut = rule_sources(project)["align"]["script"]
+    assert cut and text.count("\n") == 399
+    assert "First 400 lines only" in slitherflow.draw(SPEC).html(project)
+
+
+def test_a_script_outside_the_project_is_shown_as_written(project, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("elsewhere")
+    (outside / "o.py").write_text("print(1)\n", encoding="utf-8")
+    rel = os.path.relpath(outside / "o.py", project / "rules")
+    (project / "rules" / "align.smk").write_text(ALIGN.replace("../scripts/align.py", rel), encoding="utf-8")
+    assert rule_sources(project)["align"]["script"][0] == rel
+
+
+def test_nothing_from_the_spec_or_the_code_can_break_out_of_the_page(project):
+    (project / "Snakefile").write_text(
+        SNAKEFILE.replace("cutadapt -q 20", "echo '</script><script>alert(1)</script></div>'"), encoding="utf-8")
+    spec = yaml.safe_load(yaml.safe_dump(SPEC))
+    spec["title"] = "__SVG__ </title><script>alert(2)</script>"
+    spec["trunk"]["stations"][0].update(name='__PANELS__ "><script>alert(3)</script>', rule="trim_reads")
+    page = slitherflow.draw(spec).html(project)
+    assert page.count("<script") == 1 and page.count("<svg") == 1
+    assert page.count('<div hidden id="sf-rule-') == 4 and "alert(1)" in page
+
+
+def test_a_number_as_title_or_rule_is_fine(project):
+    spec = yaml.safe_load(yaml.safe_dump(SPEC))
+    spec["title"] = 2024
+    spec["trunk"]["stations"][0]["rule"] = 7
+    assert "<title>2024</title>" in slitherflow.draw(spec).html(project)
+
+
+@pytest.mark.parametrize("theme, cls", [("light", ' class="light"'), ("dark", ' class="dark"'), ("auto", "")])
+def test_the_page_follows_the_map_theme(project, theme, cls):
+    assert f'<html lang="en"{cls}>' in slitherflow.draw(SPEC, theme=theme).html(project)
+
+
+def test_a_folder_without_a_snakefile_says_so(tmp_path, capsys):
+    spec_path = tmp_path / "toy.yaml"
+    spec_path.write_text(yaml.safe_dump(SPEC), encoding="utf-8")
+    main(["render", str(spec_path), "--html"])
+    assert "no Snakefile or .smk file with rules found" in capsys.readouterr().err
+
+
+def test_a_missing_project_stops_before_anything_is_written(tmp_path):
+    spec_path = tmp_path / "toy.yaml"
+    spec_path.write_text(yaml.safe_dump(SPEC), encoding="utf-8")
+    with pytest.raises(SystemExit, match="project directory not found"):
+        main(["render", str(spec_path), "--html", "--project", str(tmp_path / "nope")])
+    assert not (tmp_path / "toy.svg").exists()
+
+
+def test_auto_writes_the_page_from_the_project(project, tmp_path, capsys):
+    main(["auto", str(project), "--scan", "-o", str(tmp_path / "toy.svg"), "--html"])
+    assert "sf-hotspots" in (tmp_path / "toy.html").read_text(encoding="utf-8")
+    assert "rule code for" in capsys.readouterr().out

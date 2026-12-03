@@ -22,8 +22,8 @@ class Canvas:
         self.portrait = False     # True if the map flows down the page: then row 0 is at x = trunk_y + offset[0]
         self.offset = (0, 0)      # how far shift() moved what was drawn, so the preview can undo it
         self.row_offsets = None   # portrait only: [(row, offset from row 0)], as rows aren't evenly spaced there
-        # For the interactive HTML page: while `step` is set to (station key, name, rule or None), the boxes of the
-        # station and its label are noted in `hotspots` as (box, key, name, rule), so hovering can show the rule
+        # For the interactive HTML page: while `step` is set to (key, name, rule or None) for a station (the key is
+        # unique to it), the boxes of the station and its label are noted in `hotspots` as (box, key, name, rule)
         self.step = None
         self.hotspots = []
         self.xmin = self.ymin = math.inf
