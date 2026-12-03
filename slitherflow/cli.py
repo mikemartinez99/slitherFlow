@@ -38,6 +38,8 @@ def render_file(spec_path, out, png=False, pdf=False, strict=False, palette=None
                 html=False, project=None):
     """Draw a spec file to SVG (and PNG / PDF / HTML), then report overlaps. --palette, --theme and --portrait win
     over the spec's own. The HTML page takes its rule code from `project` (default: the spec's folder)."""
+    if out and Path(out).suffix.lower() == ".html":     # `-o map.html`: the page, with the SVG next to it
+        out, html = Path(out).with_suffix(".svg"), True
     if html:                                        # check before writing anything
         project = Path(project) if project else Path(spec_path).resolve().parent
         if not project.is_dir():
@@ -164,7 +166,7 @@ def main(argv=None):
 
     a = ap.parse_args(argv)
     if a.cmd == "render":
-        if a.project and not a.html:
+        if a.project and not (a.html or (a.output or "").lower().endswith(".html")):
             sys.exit("--project only works with --html")
         render_file(a.spec, a.output, a.png, a.pdf, a.strict, a.palette, a.theme, a.orientation, a.html, a.project)
         return

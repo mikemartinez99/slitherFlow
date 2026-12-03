@@ -33,7 +33,7 @@ def rule_sources(project):
     rules, bases = {}, {}
     for path in snakemake_files(project):
         text = path.read_text(encoding="utf-8", errors="replace")
-        lines = text.splitlines()
+        lines = [line.rstrip("\r") for line in text.split("\n")]    # as tokenize counts lines (not at form feeds)
         ends = BlockEnds(text, lines)
         i = 0
         while i < len(lines):
@@ -53,8 +53,12 @@ def rule_sources(project):
     for name, base in bases.items():
         if base in rules and base != name:
             rules[name]["base"] = base
-            if not rules[name]["script"]:
-                rules[name]["script"] = rules[base]["script"]
+    for name in bases:                              # a script comes from the nearest rule up the chain that has one
+        seen, r = {name}, name
+        while not rules[name]["script"] and rules[r].get("base") and rules[r]["base"] not in seen:
+            r = rules[r]["base"]
+            seen.add(r)
+            rules[name]["script"] = rules[r]["script"]
     return rules
 
 
@@ -66,19 +70,17 @@ class BlockEnds:
 
     def __init__(self, text, lines):
         self.lines = lines
-        self.code = []          # (row, col) of each token that starts code outside brackets, rows from 0
+        self.code = []          # (row, col) of the first token of each statement, rows from 0
         self.complete = True
-        depth = 0
+        starting = True         # the next code token starts a statement (not a continued line or a bracket's rest)
         try:
             for tok in tokenize.generate_tokens(io.StringIO(text).readline):
-                if tok.type == tokenize.OP and tok.string in "([{":
-                    if depth == 0:
+                if tok.type == tokenize.NEWLINE:
+                    starting = True
+                elif tok.type not in SKIP_TOKENS:
+                    if starting:
                         self.code.append(tok.start)
-                    depth += 1
-                elif tok.type == tokenize.OP and tok.string in ")]}":
-                    depth = max(0, depth - 1)
-                elif depth == 0 and tok.type not in SKIP_TOKENS:
-                    self.code.append(tok.start)
+                    starting = False
         except (tokenize.TokenError, IndentationError, SyntaxError):
             self.complete = False
         self.code = [(r - 1, c) for r, c in self.code]
@@ -179,11 +181,14 @@ def _panel(rule, sources):
     src = sources[rule]
     parts = [f'<div class="sf-head"><b>rule {escape(rule)}</b><span>{escape(src["file"])}:{src["line"]}</span></div>',
              f'<pre><code>{highlight(src["code"])}</code></pre>']
-    if src.get("base"):
-        base = sources[src["base"]]
-        parts += [f'<div class="sf-head"><b>made from rule {escape(src["base"])}</b>'
-                  f'<span>{escape(base["file"])}:{base["line"]}</span></div>',
-                  f'<pre><code>{highlight(base["code"])}</code></pre>']
+    seen = {rule}
+    while src.get("base") and src["base"] not in seen:      # `use rule a as b`, perhaps a made from another
+        seen.add(src["base"])
+        base_name, src = src["base"], sources[src["base"]]
+        parts += [f'<div class="sf-head"><b>made from rule {escape(base_name)}</b>'
+                  f'<span>{escape(src["file"])}:{src["line"]}</span></div>',
+                  f'<pre><code>{highlight(src["code"])}</code></pre>']
+    src = sources[rule]
     if src.get("script"):
         path, text, cut = src["script"]
         parts += [f'<div class="sf-head"><b>script</b><span>{escape(path)}</span></div>',
@@ -285,7 +290,7 @@ __PANELS__
     const w = panel.offsetWidth, h = panel.offsetHeight, pad = 12;
     let left = x + 16, top = y + 16;
     if (left + w + pad > innerWidth) left = Math.max(pad, x - w - 16);
-    if (top + h + pad > innerHeight) top = Math.max(pad, innerHeight - h - pad);
+    if (top + h + pad > innerHeight) top = y - h - 16 >= pad ? y - h - 16 : Math.max(pad, innerHeight - h - pad);
     panel.style.left = left + "px";
     panel.style.top = top + "px";
   }
@@ -321,6 +326,13 @@ __PANELS__
     panel.classList.add("pinned");
   }
   panel.addEventListener("click", e => e.stopPropagation());
+  panel.addEventListener("keydown", e => {     // Tab from the panel carries on from its station
+    if (e.key !== "Tab" || !pinned) return;
+    const all = [...document.querySelectorAll(".sf-hot")], next = all[all.indexOf(pinned) + (e.shiftKey ? -1 : 1)];
+    e.preventDefault();
+    hide();
+    if (next) next.focus();
+  });
   document.addEventListener("click", () => {
     if (pinned && !String(getSelection())) hide();       // not when a drag to select code ended outside the panel
   });

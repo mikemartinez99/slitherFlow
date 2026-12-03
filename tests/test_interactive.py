@@ -326,3 +326,55 @@ def test_auto_writes_the_page_from_the_project(project, tmp_path, capsys):
     main(["auto", str(project), "--scan", "-o", str(tmp_path / "toy.svg"), "--html"])
     assert "sf-hotspots" in (tmp_path / "toy.html").read_text(encoding="utf-8")
     assert "rule code for" in capsys.readouterr().out
+
+
+TRICKY = '''\
+rule fstring:
+    output: "a"
+    run:
+        cmd = f"""
+echo {output}
+"""
+        shell(cmd)
+
+if config.get("x"):
+    rule nested:
+        input: expand(["x/{s}",
+])
+        output: "b"
+
+rule continued:
+    params: x = 1 + \\
+2
+    shell: "echo {params.x}"
+
+use rule nested as nested2 with:
+    output: "c"
+
+use rule nested2 as nested3 with:
+    output: "d"
+'''
+
+
+@pytest.fixture
+def tricky(project):
+    (project / "Snakefile").write_text(TRICKY, encoding="utf-8")
+    return rule_sources(project)
+
+
+def test_only_the_start_of_a_statement_can_end_a_rule(tricky):
+    assert tricky["fstring"]["code"].endswith("shell(cmd)")                 # an f-string body at column 0
+    assert tricky["nested"]["code"].endswith('output: "b"')                 # `]),`-style bracket under an `if`
+    assert tricky["continued"]["code"].endswith('shell: "echo {params.x}"') # a backslash continuation
+
+
+def test_a_chain_of_use_rule_shows_every_rule_up_the_chain(project, tricky):
+    page = slitherflow.draw({"trunk": {"stations": [{"name": "N3", "rule": "nested3"}], "lines": []}}).html(project)
+    assert "made from rule nested2" in page and "made from rule nested<" in page
+
+
+def test_output_named_html_writes_the_page_and_the_svg(project):
+    spec_path = project / "toy.yaml"
+    spec_path.write_text(yaml.safe_dump(SPEC), encoding="utf-8")
+    main(["render", str(spec_path), "-o", str(project / "out.html"), "--project", str(project)])
+    assert (project / "out.html").is_file() and (project / "out.svg").is_file()
