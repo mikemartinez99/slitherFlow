@@ -209,21 +209,32 @@ def html_page(m, sources, title="slitherFlow map", theme=None, link=None):
             ids[rule] = f"sf-rule-{len(ids)}"
             panels.append(f'<div hidden id="{ids[rule]}">{_panel(rule, sources, link)}</div>')
     groups = {}
-    for (x0, y0, x1, y1), key, name, _ in m.canvas.hotspots:
+    for box, key, name, _ in m.canvas.hotspots:
         rule = found[key][1]
         if rule:
             groups.setdefault(key, (name, ids[rule], rule, []))[3].append(
-                f'<rect x="{x0 - HOTSPOT_PAD:.1f}" y="{y0 - HOTSPOT_PAD:.1f}" width="{x1 - x0 + 2 * HOTSPOT_PAD:.1f}" '
-                f'height="{y1 - y0 + 2 * HOTSPOT_PAD:.1f}" rx="4"/>')
+                tuple(v + d for v, d in zip(box, (-HOTSPOT_PAD, -HOTSPOT_PAD, HOTSPOT_PAD, HOTSPOT_PAD))))
     hot = ['<g id="sf-hotspots">'] + [
         f'<g class="sf-hot" data-panel="{pid}" data-rule="{escape(rule)}" tabindex="0" role="button" '
-        f'aria-label="{escape(str(name))}: show its rule">{"".join(rects)}</g>'
-        for name, pid, rule, rects in groups.values()] + ["</g>"]
+        f'aria-label="{escape(str(name))}: show its rule">{_glow(boxes)}{"".join(_rect(b) for b in boxes)}</g>'
+        for name, pid, rule, boxes in groups.values()] + ["</g>"]
     head, _, _ = m.svg.rpartition("</svg>")
     fill = {"TITLE": escape(str(title)), "SVG": head + "\n".join(hot) + "\n</svg>", "PANELS": "\n".join(panels),
             "THEME": f' class="{theme}"' if theme in ("light", "dark") else ""}
     return re.sub(r"__(TITLE|SVG|PANELS|THEME)__", lambda k: fill[k.group(1)], PAGE)    # one pass: nothing filled
                                                                                       # in is read again
+
+
+def _rect(box, attrs=' rx="4"'):
+    x0, y0, x1, y1 = box
+    return f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{x1 - x0:.1f}" height="{y1 - y0:.1f}"{attrs}/>'
+
+
+def _glow(boxes):
+    """The highlight for a hover area: one rounded box around the station and its label. The boxes that catch the
+    pointer overlap, so tinting them instead would darken where they do."""
+    return _rect((min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes),
+                  max(b[3] for b in boxes)), ' rx="6" class="sf-glow"')
 
 
 def _where(file, line, link):
@@ -314,8 +325,9 @@ PAGE = """<!doctype html>
   #hint { text-align: center; color: var(--muted); font-size: 13px; margin: 0; padding: 6px 12px 8px; }
   .sf-hot { cursor: pointer; outline: none; }
   .sf-hot rect { fill: transparent; }
-  .sf-hot:hover rect, .sf-hot:focus rect, .sf-hot.on rect { fill: var(--hover); }
-  .sf-hot:focus-visible rect { stroke: var(--k); stroke-width: 2; }
+  .sf-hot .sf-glow { pointer-events: none; }
+  .sf-hot:hover .sf-glow, .sf-hot:focus .sf-glow, .sf-hot.on .sf-glow { fill: var(--hover); }
+  .sf-hot:focus-visible .sf-glow { stroke: var(--k); stroke-width: 2; }
   #panel { position: fixed; z-index: 10; display: none; max-width: min(680px, calc(100vw - 24px));
            max-height: 70vh; overflow: auto; background: var(--panel); color: var(--ink);
            border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);

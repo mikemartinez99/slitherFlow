@@ -476,3 +476,19 @@ def test_repo_links_ignore_a_git_dir_set_for_another_repository(tmp_path_factory
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))                  # as in a git hook
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(project.parent))
     assert "/blob/HEAD/rules/align.smk#L1" in slitherflow.draw(with_repo("https://github.com/me/pipe")).html(project)
+
+
+def test_each_hover_area_is_highlighted_by_one_box_around_all_of_it(project):
+    page = slitherflow.draw(SPEC).html(project)
+    groups = re.findall(r'<g class="sf-hot" [^>]*>(.*?)</g>', page)
+    assert groups
+    for body in groups:
+        glows = re.findall(r'<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)" rx="6" '
+                           r'class="sf-glow"/>', body)
+        assert len(glows) == 1                   # the hit boxes overlap: tinting each would darken the overlaps
+        x, y, w, h = map(float, glows[0])
+        for bx, by, bw, bh in re.findall(r'<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)" '
+                                         r'rx="4"/>', body):
+            assert x <= float(bx) and y <= float(by) and float(bx) + float(bw) <= x + w + 0.1 \
+                and float(by) + float(bh) <= y + h + 0.1
+    assert ".sf-hot:hover .sf-glow" in page and ".sf-hot:hover rect" not in page
