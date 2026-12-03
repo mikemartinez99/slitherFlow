@@ -1,9 +1,9 @@
 """slitherFlow: subway maps for Snakemake pipelines.
 
-    slitherflow auto    PROJECT_DIR [-o map.svg] [--scan [--compare] | --rulegraph FILE.dot] [--palette NAME] [--theme T] [--png] [--pdf] [-- SNAKEMAKE ARGS]
+    slitherflow auto    PROJECT_DIR [-o map.svg] [--scan [--compare] | --rulegraph FILE.dot] [--palette NAME] [--theme T] [--portrait] [--png] [--pdf] [-- SNAKEMAKE ARGS]
     slitherflow draft   PROJECT_DIR [-o spec.yaml] [--scan [--compare] | --rulegraph FILE.dot] [--palette NAME] [-- SNAKEMAKE ARGS]
-    slitherflow render  SPEC.yaml   [-o map.svg] [--palette NAME] [--theme T] [--png] [--pdf] [--strict]
-    slitherflow preview SPEC.yaml   [--palette NAME] [--theme T] [--port N] [--no-browser]
+    slitherflow render  SPEC.yaml   [-o map.svg] [--palette NAME] [--theme T] [--portrait] [--png] [--pdf] [--strict]
+    slitherflow preview SPEC.yaml   [--palette NAME] [--theme T] [--portrait] [--port N] [--no-browser]
 
 By default `auto` and `draft` run `snakemake --rulegraph --nolock` inside PROJECT_DIR, which shows the rules your
 current config uses; anything after `--` is passed to Snakemake (e.g. `-- --configfile config/test.yaml`).
@@ -31,9 +31,10 @@ def write_draft(dot_text, project_name, out, palette=None):
     print(f"wrote {out}")
 
 
-def render_file(spec_path, out, png=False, pdf=False, strict=False, palette=None, theme=None):
-    """Draw a spec file to SVG (and PNG / PDF), then report overlaps. --palette and --theme win over the spec's own."""
-    m = draw(spec_path, palette=palette, theme=theme)
+def render_file(spec_path, out, png=False, pdf=False, strict=False, palette=None, theme=None, orientation=None):
+    """Draw a spec file to SVG (and PNG / PDF), then report overlaps. --palette, --theme and --portrait win over the
+    spec's own."""
+    m = draw(spec_path, palette=palette, theme=theme, orientation=orientation)
     out = Path(out) if out else Path(spec_path).with_suffix(".svg")
     print(f"wrote {m.save(out)}")
     for wanted, suffix in [(png, ".png"), (pdf, ".pdf")]:
@@ -76,6 +77,11 @@ def main(argv=None):
                        help=f"{', '.join(THEME_CHOICES)}: auto follows the viewer's light/dark setting (SVG only; "
                             f"PNG and PDF come out light) (default: the spec's `theme:`, else {DEFAULT_THEME})")
 
+    def orientation_opt(p):
+        p.add_argument("--portrait", dest="orientation", action="store_const", const="portrait",
+                       help="draw the map running down the page instead of across it (default: the spec's "
+                            "`orientation:`, else landscape)")
+
     def render_opts(p):
         p.add_argument("--png", action="store_true", help="also write a PNG (3x) with rsvg-convert")
         p.add_argument("--pdf", action="store_true", help="also write a vector PDF with rsvg-convert")
@@ -100,6 +106,7 @@ def main(argv=None):
     p.add_argument("--overwrite-spec", action="store_true", help="replace an existing spec (default: keep your edits)")
     palette_opt(p)
     theme_opt(p)
+    orientation_opt(p)
     render_opts(p)
 
     p = sub.add_parser("draft", help="write a starter spec from the project's rule graph")
@@ -112,21 +119,24 @@ def main(argv=None):
     p.add_argument("-o", "--output", help="map .svg (default: next to the spec)")
     palette_opt(p)
     theme_opt(p)
+    orientation_opt(p)
     render_opts(p)
 
     p = sub.add_parser("preview", help="live view of a map in your browser, redrawn every time you save the spec")
     p.add_argument("spec", help="YAML spec")
     palette_opt(p)
     theme_opt(p)
+    orientation_opt(p)
     p.add_argument("--port", type=int, default=8000, help="port on localhost (default: 8000, or a free one)")
     p.add_argument("--no-browser", action="store_true", help="don't open a browser; just print the address")
 
     a = ap.parse_args(argv)
     if a.cmd == "render":
-        render_file(a.spec, a.output, a.png, a.pdf, a.strict, a.palette, a.theme)
+        render_file(a.spec, a.output, a.png, a.pdf, a.strict, a.palette, a.theme, a.orientation)
         return
     if a.cmd == "preview":
-        serve(a.spec, palette=a.palette, theme=a.theme, port=a.port, open_browser=not a.no_browser)
+        serve(a.spec, palette=a.palette, theme=a.theme, port=a.port, open_browser=not a.no_browser,
+              orientation=a.orientation)
         return
 
     if a.compare and not a.scan:
@@ -157,4 +167,4 @@ def main(argv=None):
         print(f"keeping existing spec {spec_out} (use --overwrite-spec to redraft it)")
     else:
         write_draft(dot, name, spec_out, a.palette)
-    render_file(spec_out, svg_out, a.png, a.pdf, a.strict, a.palette, a.theme)
+    render_file(spec_out, svg_out, a.png, a.pdf, a.strict, a.palette, a.theme, a.orientation)

@@ -1,10 +1,10 @@
 # Commands
 
 ```text
-slitherflow auto    PROJECT [-o map.svg]   [--scan [--compare] | --rulegraph FILE.dot] [--palette NAME] [--theme THEME] [--png] [--pdf] [--strict] [-- SNAKEMAKE ARGS]
+slitherflow auto    PROJECT [-o map.svg]   [--scan [--compare] | --rulegraph FILE.dot] [--palette NAME] [--theme THEME] [--portrait] [--png] [--pdf] [--strict] [-- SNAKEMAKE ARGS]
 slitherflow draft   PROJECT [-o spec.yaml] [--scan [--compare] | --rulegraph FILE.dot] [--palette NAME] [-- SNAKEMAKE ARGS]
-slitherflow render  SPEC    [-o map.svg]   [--palette NAME] [--theme THEME] [--png] [--pdf] [--strict]
-slitherflow preview SPEC    [--palette NAME] [--theme THEME] [--port N] [--no-browser]
+slitherflow render  SPEC    [-o map.svg]   [--palette NAME] [--theme THEME] [--portrait] [--png] [--pdf] [--strict]
+slitherflow preview SPEC    [--palette NAME] [--theme THEME] [--portrait] [--port N] [--no-browser]
 slitherflow --version
 ```
 
@@ -40,6 +40,7 @@ slitherflow --version
 | `--overwrite-spec` | `auto` | Replace an existing spec. By default `auto` keeps it, so your edits are safe. |
 | `--palette NAME` | `auto`, `draft`, `render` | Line colours: `okabe-ito` (default), `tol-bright`, `tol-vibrant`, `tol-muted`, `ibm` or `tab10`. A new draft gets `palette: NAME`; on `render` (and `auto` with a kept spec) it overrides the spec's `palette:` without changing the file. See [Colour palettes](spec.md#colour-palettes). |
 | `--theme THEME` | `auto`, `render`, `preview` | `light` (default), `dark`, or `auto` to follow the viewer's light/dark setting (SVG only: PNG and PDF come out light). Overrides the spec's `theme:` without changing the file. See [Dark mode](../guide/customizing.md#dark-mode). |
+| `--portrait` | `auto`, `render`, `preview` | Draw the map running down the page instead of across it. Overrides the spec's `orientation:` without changing the file (there's no `--landscape`: to draw a portrait spec across the page, remove its `orientation:`). See [Portrait maps](../guide/layout.md#portrait-maps). |
 | `--png` | `auto`, `render` | Also write a PNG at 3× resolution. Needs `rsvg-convert`. |
 | `--pdf` | `auto`, `render` | Also write a vector PDF. Needs `rsvg-convert`. |
 | `--strict` | `auto`, `render` | Exit with an error if the [overlap check](../guide/layout.md#overlap-check) finds anything. Useful in CI. |
@@ -54,7 +55,7 @@ slitherflow --version
 
 | Option | Meaning |
 |---|---|
-| `--palette NAME`, `--theme THEME` | As for `render` |
+| `--palette NAME`, `--theme THEME`, `--portrait` | As for `render` |
 | `--port N` | The port to use (default: 8000, or any free port if 8000 is taken) |
 | `--no-browser` | Don't open a browser; just print the address |
 

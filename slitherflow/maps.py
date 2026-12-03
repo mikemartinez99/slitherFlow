@@ -3,7 +3,7 @@
 In a notebook:
 
     import slitherflow
-    m = slitherflow.draw("my-pipeline_subway.yaml", theme="dark")
+    m = slitherflow.draw("my-pipeline_subway.yaml", theme="dark", orientation="portrait")
     m                    # shows the map
     m.problems           # what the overlap check found
     m.save("map.png")    # .svg, .png or .pdf (PNG and PDF need rsvg-convert)
@@ -35,16 +35,18 @@ def load_spec(path):
     return spec
 
 
-def draw(spec, palette=None, theme=None):
+def draw(spec, palette=None, theme=None, orientation=None):
     """Draw a spec, given as a dict or as the path of a YAML file, and check it for overlaps.
 
-    palette and theme override the spec's own `palette:` and `theme:`. A dict passed in is left unchanged, so the
-    same spec can be drawn again after editing it."""
+    palette, theme and orientation override the spec's own `palette:`, `theme:` and `orientation:`. A dict passed
+    in is left unchanged, so the same spec can be drawn again after editing it."""
     spec = load_spec(spec) if isinstance(spec, (str, Path)) else copy.deepcopy(spec)
     if palette:
         spec["palette"] = palette
     if theme:
         spec["theme"] = theme
+    if orientation:
+        spec["orientation"] = orientation
     svg, canvas = render(spec)
     return Map(svg, canvas)
 

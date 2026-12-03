@@ -51,6 +51,12 @@ slitherflow render examples/cutrun/cutrun.yaml -o examples/themes/cutrun_dark.sv
 slitherflow render examples/cutrun/cutrun.yaml -o examples/themes/cutrun_auto.svg --theme auto
 ```
 
+The [portrait](guide/layout.md#portrait-maps) example is the finished CUT&RUN spec with `orientation: portrait`, without the pinned `x` values and the output nudge (`dy`) it had for landscape:
+
+```shell
+slitherflow render examples/portrait/cutrun_portrait.yaml --png --pdf
+```
+
 `examples/mirnaseq/rulegraph_scan.dot` is the graph `--scan` found for the miRNA-seq pipeline, which the finished map started from. Pass it to `--rulegraph` the same way to see that draft.
 
 When you use `--rulegraph`, the project name is only used for the map's title.
