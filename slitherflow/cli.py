@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import __version__
 from .draft import spec_from_rulegraph
-from .interactive import rule_sources
+from .interactive import rule_sources, source_link
 from .maps import RsvgMissing, draw
 from .preview import serve
 from .rulegraph import rulegraph_from_project
@@ -45,6 +45,8 @@ def render_file(spec_path, out, png=False, pdf=False, strict=False, palette=None
         if not project.is_dir():
             sys.exit(f"project directory not found: {project}")
     m = draw(spec_path, palette=palette, theme=theme, orientation=orientation)
+    if html:
+        source_link(m.spec.get("repo"), project)    # a bad `repo:` stops here, before anything is written
     out = Path(out) if out else Path(spec_path).with_suffix(".svg")
     print(f"wrote {m.save(out)}")
     for wanted, suffix in [(png, ".png"), (pdf, ".pdf")]:

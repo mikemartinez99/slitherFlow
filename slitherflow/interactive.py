@@ -5,6 +5,7 @@ a paper or put on a lab website. The rule code is copied in when the page is wri
 the pipeline, and remember that whoever gets the file can read that code.
 """
 import io
+import os
 import re
 import subprocess
 import sys
@@ -106,7 +107,7 @@ SKIP_TOKENS = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT,
 
 def _relative(path, project):
     try:
-        return str(path.relative_to(project))
+        return path.relative_to(project).as_posix()
     except ValueError:
         return str(path)
 
@@ -126,13 +127,13 @@ def _script(code, folder, project):
         return None
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     try:
-        shown = str(path.relative_to(project))
+        shown = path.relative_to(project).as_posix()
     except ValueError:                             # outside the project: as written, not the full path on this computer
         shown = m.group(2)
     return shown, "\n".join(lines[:MAX_SCRIPT_LINES]), len(lines) > MAX_SCRIPT_LINES
 
 
-REPO_URL_RE = re.compile(r"^https?://[^\s\"'<>`]+$")
+REPO_URL_RE = re.compile(r"^https?://[^\s\"'<>`@?#/]+(/[^\s\"'<>`@?#]*)?$")   # no user:password@, ?query or #part
 
 
 def source_link(repo, project):
@@ -144,17 +145,18 @@ def source_link(repo, project):
     if repo is None:
         return None
     url, ref = (repo.get("url"), repo.get("ref")) if isinstance(repo, dict) else (repo, None)
-    if not isinstance(url, str) or not REPO_URL_RE.match(url.strip()):
-        sys.exit(f"repo must be the web address of the pipeline's repository (https://...), not {url!r}")
+    if not isinstance(url, str) or not REPO_URL_RE.match(url.strip()) or re.search(r"/(tree|blob)/", url):
+        sys.exit(f"repo must be the web address of the pipeline's repository, such as https://github.com/me/pipeline "
+                 f"(no user name or password, and not a page within it), not {url!r}")
+    if ref is not None and (not isinstance(ref, str) or not ref.strip()):
+        sys.exit(f"repo's ref must be a branch, tag or commit, not {ref!r}")
     url = url.strip().rstrip("/")
     url = url[:-4] if url.endswith(".git") else url
-    project = Path(project).resolve()
-    root = _git(project, "rev-parse", "--show-toplevel")       # the project may be a folder inside the repository
-    root = Path(root).resolve() if root else project
-    within = PurePosixPath(*project.relative_to(root).parts) if project.is_relative_to(root) else PurePosixPath()
+    within = PurePosixPath(_git(project, "rev-parse", "--show-prefix") or "")   # the project may be a folder in it
     if ref is None:
         head = _git(project, "rev-parse", "HEAD")
         ref = head if head and _git(project, "branch", "-r", "--contains", head) else "HEAD"
+    ref = ref.strip()
     blob = f"{url}/-/blob/" if "gitlab" in url.split("/")[2].lower() else f"{url}/blob/"
 
     def link(file, line=None):
@@ -166,8 +168,9 @@ def source_link(repo, project):
 
 def _git(folder, *args):
     """A git command's output in `folder`, or None if it isn't a repository (or git isn't installed)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}   # as set in a git hook
     try:
-        out = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, timeout=10)
+        out = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, timeout=10, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() if out.returncode == 0 else None
@@ -323,7 +326,7 @@ PAGE = """<!doctype html>
              font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
   .sf-head span, .sf-head a { color: var(--muted); }
   .sf-head a:hover { color: var(--k); }
-  #panel-tools { display: none; position: sticky; top: 0; z-index: 1; justify-content: flex-end; gap: 6px;
+  #panel-tools { display: none; position: sticky; top: 0; left: 0; z-index: 1; justify-content: flex-end; gap: 6px;
                  padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--edge); }
   #panel.pinned #panel-tools { display: flex; }
   #panel-tools button { height: 26px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 6px;
@@ -391,7 +394,7 @@ __PANELS__
     panel.style.display = "none";
     panel.classList.remove("pinned");
     if (shown) shown.classList.remove("on");
-    if (pinned) address("");
+    if (pinned && location.hash.startsWith("#rule=")) address("");
     shown = pinned = null;
   }
   function address(hash) {                             // the page's address names the open step, to share
@@ -408,6 +411,10 @@ __PANELS__
       pin(g, e.clientX, e.clientY);
     });
     g.addEventListener("keydown", e => {
+      if (e.key === "Tab" && !e.shiftKey && pinned === g) {     // on into its panel's buttons, however it was pinned
+        e.preventDefault();
+        panel.querySelector("button").focus();
+      }
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         if (pinned === g) { hide(); return; }
@@ -429,7 +436,9 @@ __PANELS__
     if (e.key !== "Tab" || !pinned) return;
     const items = [...panel.querySelectorAll("button, a[href]")], i = items.indexOf(document.activeElement);
     if (i >= 0 && items[i + (e.shiftKey ? -1 : 1)]) return;
-    if (i < 0 && !e.shiftKey && items.length) { e.preventDefault(); items[0].focus(); return; }
+    e.preventDefault();
+    if (e.shiftKey) { pinned.focus({preventScroll: true}); return; }   // back to its station, still open
+    if (i < 0 && items.length) { items[0].focus(); return; }
     const all = [...document.querySelectorAll(".sf-hot")], next = all[all.indexOf(pinned) + (e.shiftKey ? -1 : 1)];
     e.preventDefault();
     hide();
@@ -442,10 +451,11 @@ __PANELS__
   }
   document.getElementById("panel-close").addEventListener("click", closePanel);
   function copy(text, button) {
-    const label = button.textContent;
+    const label = button.dataset.label || (button.dataset.label = button.textContent);
     const done = ok => {
       button.textContent = ok ? "Copied" : "Copy failed";
-      setTimeout(() => { button.textContent = label; }, 1500);
+      clearTimeout(button.timer);
+      button.timer = setTimeout(() => { button.textContent = label; }, 1500);
     };
     const fallback = () => {                           // pages opened from a file may not get the clipboard API
       const t = document.createElement("textarea");
@@ -509,7 +519,8 @@ __PANELS__
     return {x: vb.x + (cx - r.left) / r.width * vb.w, y: vb.y + (cy - r.top) / r.height * vb.h};
   }
   function zoomAt(cx, cy, factor) {
-    const p = toMap(cx, cy), w = Math.min(fit.w, Math.max(narrowest(), vb.w / factor)), s = w / vb.w;
+    const least = Math.min(narrowest(), vb.w);            // (after a resize vb.w may already be under the cap)
+    const p = toMap(cx, cy), w = Math.min(fit.w, Math.max(least, vb.w / factor)), s = w / vb.w;
     vb = {x: p.x - (p.x - vb.x) * s, y: p.y - (p.y - vb.y) * s, w, h: vb.h * s};
     if (!pinned) hide();
     apply();
@@ -537,7 +548,7 @@ __PANELS__
     // the screen allows (and no bigger than START_SCALE), and leave Fit to show the whole map
     reset();
     const scale = map.clientWidth / fit.w;
-    if (scale >= READABLE) return;
+    if (scale >= READABLE || map.clientWidth >= 700) return;   // a desktop window starts with the whole map
     const to = Math.min(START_SCALE, Math.max(map.clientWidth / whole.w, map.clientHeight / whole.h));
     if (to <= scale * 1.2) return;
     const w = map.clientWidth / to, h = map.clientHeight / to;
@@ -559,7 +570,7 @@ __PANELS__
   }
   reset();
   if (!openLinked()) start();
-  addEventListener("hashchange", () => { if (!openLinked() && pinned) hide(); });
+  addEventListener("hashchange", () => { if (!openLinked() && pinned && location.hash.startsWith("#rule=")) hide(); });
   new ResizeObserver(() => {                             // keep the zoom and the centre
     const z = fit.w / vb.w, cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2;
     fit = fitBox();

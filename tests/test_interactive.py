@@ -412,7 +412,8 @@ def test_without_repo_the_files_are_not_links(project):
     assert "<a href" not in page and "<span>rules/align.smk:1</span>" in page
 
 
-def test_repo_links_each_file_and_line_to_the_default_branch_outside_git(project):
+def test_repo_links_each_file_and_line_to_the_default_branch_outside_git(project, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(project.parent))      # even if the tests run inside a repo
     page = slitherflow.draw(with_repo("https://github.com/me/pipe.git/")).html(project)
     assert 'href="https://github.com/me/pipe/blob/HEAD/rules/align.smk#L1"' in page
     assert 'href="https://github.com/me/pipe/blob/HEAD/scripts/align.py"' in page
@@ -448,11 +449,30 @@ def test_a_script_outside_the_project_is_not_linked(project, tmp_path_factory):
 
 
 @pytest.mark.parametrize("repo", ["javascript:alert(1)", 'https://x.org/"><script>alert(1)</script>', 42,
-                                  {"ref": "main"}, "github.com/me/pipe"])
+                                  {"ref": "main"}, "github.com/me/pipe", "https://me:token@github.com/me/pipe",
+                                  "https://github.com/me/pipe/tree/main", "https://github.com/me/pipe#readme",
+                                  {"url": "https://github.com/me/pipe", "ref": ""}])
 def test_a_repo_that_is_not_a_web_address_is_refused(project, repo):
-    with pytest.raises(SystemExit, match="repo must be"):
+    with pytest.raises(SystemExit, match="repo"):
         slitherflow.draw(with_repo(repo)).html(project)
 
 
 def test_repo_leaves_the_svg_unchanged():
     assert slitherflow.draw(with_repo("https://github.com/me/pipe")).svg == slitherflow.draw(SPEC).svg
+
+
+def test_a_bad_repo_stops_before_anything_is_written(project):
+    spec_path = project / "toy.yaml"
+    spec_path.write_text(yaml.safe_dump(with_repo("https://github.com/me/pipe/tree/main")), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        main(["render", str(spec_path), "--html", "--project", str(project)])
+    assert not (project / "toy.svg").exists()
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_repo_links_ignore_a_git_dir_set_for_another_repository(tmp_path_factory, project, monkeypatch):
+    other = tmp_path_factory.mktemp("other")
+    git(other, "init", "-q")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))                  # as in a git hook
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(project.parent))
+    assert "/blob/HEAD/rules/align.smk#L1" in slitherflow.draw(with_repo("https://github.com/me/pipe")).html(project)
