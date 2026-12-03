@@ -188,7 +188,7 @@ style: {font: "Helvetica", line_width: 8}
 
 ## Show each step's code
 
-`--html` also writes an interactive page next to the map. When you point at a station, it shows the Snakemake rule behind that station. Click a station to keep its rule open so you can scroll or copy it, and press Esc to close it.
+`--html` also writes an interactive page next to the map. When you point at a station, it shows the Snakemake rule behind that station. Click a station to keep its rule open so you can scroll or copy it, and press Esc to close it. The page fills the window: zoom with the + / − / Fit buttons, a pinch, Ctrl or ⌘ + scroll, a double-click or the `+`, `-` and `0` keys, and drag or scroll to move around a big map.
 
 ```shell
 slitherflow render my-pipeline_subway.yaml --html --project path/to/pipeline

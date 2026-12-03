@@ -241,10 +241,18 @@ PAGE = """<!doctype html>
   }
   :root.dark { --bg: #0d1117; --ink: #e6edf3; --muted: #9198a1; --panel: #151b23; --edge: #3d444d;
                --k: #d2a8ff; --s: #a5d6ff; --c: #9198a1; --hover: rgba(56, 139, 253, 0.28); }
-  body { margin: 0; padding: 16px; background: var(--bg); color: var(--ink);
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  #map svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
-  #hint { text-align: center; color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  #map { position: relative; flex: 1; min-height: 240px; overflow: hidden; touch-action: none; cursor: grab; }
+  #map.dragging { cursor: grabbing; }
+  #map svg { display: block; width: 100%; height: 100%; }
+  #zoom { position: absolute; top: 12px; right: 12px; display: flex; gap: 4px; }
+  #zoom button { min-width: 32px; height: 32px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 6px;
+                 background: var(--panel); color: var(--ink); font: 600 15px system-ui, sans-serif; cursor: pointer; }
+  #zoom button:hover { border-color: var(--k); }
+  #zoom button:focus-visible { outline: 2px solid var(--k); }
+  #hint { text-align: center; color: var(--muted); font-size: 13px; margin: 0; padding: 6px 12px 8px; }
   .sf-hot { cursor: pointer; outline: none; }
   .sf-hot rect { fill: transparent; }
   .sf-hot:hover rect, .sf-hot:focus rect, .sf-hot.on rect { fill: var(--hover); }
@@ -267,8 +275,14 @@ PAGE = """<!doctype html>
 <body>
 <div id="map">
 __SVG__
+<div id="zoom">
+  <button type="button" id="zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+  <button type="button" id="zoom-out" title="Zoom out (-)" aria-label="Zoom out">&minus;</button>
+  <button type="button" id="zoom-fit" title="Show the whole map (0)" aria-label="Show the whole map">Fit</button>
 </div>
-<p id="hint">Point at a station to see its rule. Click to keep it open (Esc to close).</p>
+</div>
+<p id="hint">Point at a station to see its rule; click to keep it open (Esc to close). Zoom with the buttons, a pinch,
+Ctrl or &#8984; + scroll, or a double-click; drag or scroll to move around.</p>
 <div id="panel" role="region" aria-label="Rule code" tabindex="-1"></div>
 __PANELS__
 <script>
@@ -341,6 +355,140 @@ __PANELS__
       const back = pinned;
       hide();
       if (back) back.focus({preventScroll: true});
+    }
+  });
+
+  // Zoom and pan, by changing the SVG's viewBox: the hover areas are in the map's own units, so they keep working
+  const map = document.getElementById("map"), svg = map.querySelector("svg");
+  const full = svg.viewBox.baseVal, whole = {x: full.x, y: full.y, w: full.width, h: full.height};
+  const MAX_ZOOM = 8;
+  let fit, vb;
+  svg.removeAttribute("width");
+  svg.removeAttribute("height");
+  const back = svg.querySelector("rect");                // the map's background, to fill the space around it
+  if (back) map.style.background = getComputedStyle(back).fill;
+  function fitBox() {                                    // the whole map, widened to the window's shape
+    const r = map.getBoundingClientRect(), aspect = r.width / Math.max(1, r.height);
+    let w = whole.w, h = whole.h;
+    if (w / h < aspect) w = h * aspect; else h = w / aspect;
+    return {x: whole.x - (w - whole.w) / 2, y: whole.y - (h - whole.h) / 2, w, h};
+  }
+  function apply() {
+    const z = fit.w / vb.w;
+    vb.x = Math.min(Math.max(vb.x, fit.x), fit.x + fit.w - vb.w);    // keep some of the map in view
+    vb.y = Math.min(Math.max(vb.y, fit.y), fit.y + fit.h - vb.h);
+    svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+    document.getElementById("zoom-out").disabled = z <= 1.001;
+    document.getElementById("zoom-in").disabled = z >= MAX_ZOOM - 0.001;
+  }
+  function toMap(cx, cy) {
+    const r = map.getBoundingClientRect();
+    return {x: vb.x + (cx - r.left) / r.width * vb.w, y: vb.y + (cy - r.top) / r.height * vb.h};
+  }
+  function zoomAt(cx, cy, factor) {
+    const p = toMap(cx, cy), w = Math.min(fit.w, Math.max(fit.w / MAX_ZOOM, vb.w / factor)), s = w / vb.w;
+    vb = {x: p.x - (p.x - vb.x) * s, y: p.y - (p.y - vb.y) * s, w, h: vb.h * s};
+    if (!pinned) hide();
+    apply();
+  }
+  function zoomCentre(factor) {
+    const r = map.getBoundingClientRect();
+    zoomAt(r.left + r.width / 2, r.top + r.height / 2, factor);
+  }
+  function panBy(dx, dy) {                               // in screen pixels
+    const r = map.getBoundingClientRect();
+    vb.x -= dx * vb.w / r.width;
+    vb.y -= dy * vb.h / r.height;
+    apply();
+  }
+  function reset() { fit = fitBox(); vb = {...fit}; apply(); }
+  reset();
+  addEventListener("resize", () => {                     // keep the zoom and the centre
+    const z = fit.w / vb.w, cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2;
+    fit = fitBox();
+    vb = {w: fit.w / z, h: fit.h / z};
+    vb.x = cx - vb.w / 2;
+    vb.y = cy - vb.h / 2;
+    apply();
+  });
+  document.getElementById("zoom-in").addEventListener("click", e => { e.stopPropagation(); zoomCentre(1.5); });
+  document.getElementById("zoom-out").addEventListener("click", e => { e.stopPropagation(); zoomCentre(1 / 1.5); });
+  document.getElementById("zoom-fit").addEventListener("click", e => { e.stopPropagation(); reset(); });
+  map.addEventListener("wheel", e => {
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? map.clientHeight : 1;
+    if (e.ctrlKey || e.metaKey) {                        // a trackpad pinch arrives as ctrl + wheel
+      const step = Math.max(-0.5, Math.min(0.5, -e.deltaY * unit * 0.01));   // a mouse notch: at most x1.65
+      zoomAt(e.clientX, e.clientY, Math.exp(step));
+    }
+    else {
+      if (!pinned) hide();
+      panBy(-(e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit, -(e.shiftKey ? 0 : e.deltaY) * unit);
+    }
+  }, {passive: false});
+  map.addEventListener("dblclick", e => {
+    if (e.target.closest("#zoom")) return;
+    e.preventDefault();
+    zoomAt(e.clientX, e.clientY, e.shiftKey ? 1 / 2 : 2);
+  });
+  // Dragging with a mouse, a pen or one finger pans; two fingers pinch to zoom
+  const pointers = new Map();
+  let dragged = false, pinch = null;
+  map.addEventListener("pointerdown", e => {
+    if (e.target.closest("#zoom") || (e.pointerType === "mouse" && e.button !== 0)) return;
+    pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    dragged = false;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+  });
+  map.addEventListener("pointermove", e => {
+    const last = pointers.get(e.pointerId);
+    if (!last) return;
+    const now = {x: e.clientX, y: e.clientY};
+    if (pointers.size === 1) {
+      if (!dragged && Math.hypot(now.x - last.x, now.y - last.y) < 4) return;   // a click, so far
+      if (!dragged) {
+        dragged = true;
+        map.classList.add("dragging");
+        map.setPointerCapture(e.pointerId);
+        if (!pinned) hide();
+      }
+      panBy(now.x - last.x, now.y - last.y);
+    }
+    pointers.set(e.pointerId, now);
+    if (pointers.size === 2 && pinch) {
+      const [a, b] = [...pointers.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+      dragged = true;
+      zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / pinch);
+      pinch = d;
+    }
+  });
+  function lift(e) {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (!pointers.size) map.classList.remove("dragging");
+  }
+  map.addEventListener("pointerup", lift);
+  map.addEventListener("pointercancel", lift);
+  map.addEventListener("click", e => {                   // the click that ends a drag doesn't pin or close a panel
+    if (dragged) { e.stopPropagation(); dragged = false; }
+  }, true);
+  document.addEventListener("keydown", e => {
+    if (e.target.closest && e.target.closest("#panel") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "+" || e.key === "=") zoomCentre(1.5);
+    else if (e.key === "-" || e.key === "_") zoomCentre(1 / 1.5);
+    else if (e.key === "0") reset();
+  });
+  map.addEventListener("focusin", e => {                 // bring a station reached with Tab into view
+    const g = e.target.closest && e.target.closest(".sf-hot");
+    if (!g) return;
+    const b = g.getBBox();
+    if (b.x < vb.x || b.y < vb.y || b.x + b.width > vb.x + vb.w || b.y + b.height > vb.y + vb.h) {
+      vb.x = b.x + b.width / 2 - vb.w / 2;
+      vb.y = b.y + b.height / 2 - vb.h / 2;
+      apply();
     }
   });
 })();

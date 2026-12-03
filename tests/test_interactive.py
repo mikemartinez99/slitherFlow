@@ -109,6 +109,12 @@ def test_html_page_has_a_hover_area_and_a_panel_for_each_matched_station(project
     assert "<title>Toy</title>" in page
 
 
+def test_the_page_can_zoom(project):
+    page = slitherflow.draw(SPEC).html(project)
+    assert all(f'id="zoom-{b}"' in page for b in ("in", "out", "fit"))
+    assert 'svg.setAttribute("viewBox"' in page          # zooming changes the viewBox, so hover areas still line up
+
+
 def test_rule_keys_leave_the_svg_unchanged():
     """The `rule:` key only feeds the HTML page. (That the SVG matches main's is checked by hand against a main
     checkout: the tests can't see main.)"""
