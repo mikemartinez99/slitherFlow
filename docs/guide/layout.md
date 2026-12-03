@@ -28,6 +28,8 @@ A spec tuned for landscape may need retuning: remove its `x` values and output `
 
 This is [`examples/portrait/cutrun_portrait.yaml`](https://github.com/mikemartinez99/slitherFlow/blob/main/examples/portrait/cutrun_portrait.yaml): the CUT&RUN spec with `orientation: portrait`, without the pinned `x` values and the output nudge (`dy`) it had for landscape.
 
+Portrait maps were contributed by [Tom Willis](https://github.com/twillis209) in [#15](https://github.com/mikemartinez99/slitherFlow/pull/15).
+
 ## Overlap check
 
 Every render checks for overlapping labels, icons and lines, and prints anything it finds. With `--strict`, it exits with an error instead, which is useful in CI.
