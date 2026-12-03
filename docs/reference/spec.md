@@ -61,6 +61,7 @@ footnote: "One line of explanation under the legend."
 | `theme` | `light` (default), `dark`, or `auto` to follow the viewer's light/dark setting (see [below](#themes)) |
 | `orientation` | `landscape` (default), or `portrait` to run the map down the page (see [Portrait maps](../guide/layout.md#portrait-maps)) |
 | `style` | Overrides for the default look (see [below](#style)) |
+| `repo` | The pipeline's GitHub or GitLab address. On the [`--html` page](../guide/customizing.md#show-each-steps-code), each rule's file and line then links to the code there. Give `{url: ..., ref: v1.0}` to link to a branch or tag |
 
 ## Trunk
 

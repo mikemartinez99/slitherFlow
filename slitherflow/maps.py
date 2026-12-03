@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from .interactive import html_page, match_rules, rule_sources
+from .interactive import html_page, match_rules, rule_sources, source_link
 from .style import DEFAULT_THEME
 from .overlaps import check_overlaps
 from .render import render
@@ -77,9 +77,10 @@ class Map:
 
     def html(self, project, sources=None):
         """The map as a self-contained HTML page: hovering over a station shows its rule from the Snakemake
-        project at `project` (a folder holding the Snakefile, or workflow/Snakefile)."""
+        project at `project` (a folder holding the Snakefile, or workflow/Snakefile). With `repo:` in the spec, each
+        file:line links to the code in the repository."""
         return html_page(self, rule_sources(project) if sources is None else sources, self.title,
-                         self.spec.get("theme", DEFAULT_THEME))
+                         self.spec.get("theme", DEFAULT_THEME), source_link(self.spec.get("repo"), project))
 
     @property
     def title(self):

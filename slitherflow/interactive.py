@@ -6,9 +6,12 @@ the pipeline, and remember that whoever gets the file can read that code.
 """
 import io
 import re
+import subprocess
+import sys
 import tokenize
 from html import escape
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 from .draft import pretty
 from .scan import DIRECTIVES, RULE_RE, block, snakemake_files
@@ -129,6 +132,47 @@ def _script(code, folder, project):
     return shown, "\n".join(lines[:MAX_SCRIPT_LINES]), len(lines) > MAX_SCRIPT_LINES
 
 
+REPO_URL_RE = re.compile(r"^https?://[^\s\"'<>`]+$")
+
+
+def source_link(repo, project):
+    """For a spec's `repo:` (the project's GitHub or GitLab address, or {url: ..., ref: ...}), a function giving the
+    web address of a file and line shown on the page (None for a file outside the project); None without `repo:`.
+
+    Without a `ref:` the links go to the commit the project is at, if that commit is on a branch you have pushed
+    (so the lines match the code on the page), else to the repository's default branch."""
+    if repo is None:
+        return None
+    url, ref = (repo.get("url"), repo.get("ref")) if isinstance(repo, dict) else (repo, None)
+    if not isinstance(url, str) or not REPO_URL_RE.match(url.strip()):
+        sys.exit(f"repo must be the web address of the pipeline's repository (https://...), not {url!r}")
+    url = url.strip().rstrip("/")
+    url = url[:-4] if url.endswith(".git") else url
+    project = Path(project).resolve()
+    root = _git(project, "rev-parse", "--show-toplevel")       # the project may be a folder inside the repository
+    root = Path(root).resolve() if root else project
+    within = PurePosixPath(*project.relative_to(root).parts) if project.is_relative_to(root) else PurePosixPath()
+    if ref is None:
+        head = _git(project, "rev-parse", "HEAD")
+        ref = head if head and _git(project, "branch", "-r", "--contains", head) else "HEAD"
+    blob = f"{url}/-/blob/" if "gitlab" in url.split("/")[2].lower() else f"{url}/blob/"
+
+    def link(file, line=None):
+        if Path(file).is_absolute() or file.startswith(".."):
+            return None
+        return blob + quote(f"{ref}/{within / file}") + (f"#L{line}" if line else "")
+    return link
+
+
+def _git(folder, *args):
+    """A git command's output in `folder`, or None if it isn't a repository (or git isn't installed)."""
+    try:
+        out = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
 def match_rules(hotspots, sources):
     """For each station drawn, the rule it shows: its `rule:` if it has one, else the rule whose name it is,
     written as is or as the drafter writes it ("trim_reads" or "Trim reads"). Returns ({station key: (name, rule or
@@ -151,25 +195,27 @@ def match_rules(hotspots, sources):
     return found, missing
 
 
-def html_page(m, sources, title="slitherFlow map", theme=None):
+def html_page(m, sources, title="slitherFlow map", theme=None, link=None):
     """The interactive page for a drawn map (a slitherflow.Map) and the rule code from `rule_sources`. With theme
-    "light" or "dark" the page matches the map; otherwise it follows the viewer's setting, as an `auto` map does."""
+    "light" or "dark" the page matches the map; otherwise it follows the viewer's setting, as an `auto` map does.
+    `link` (from `source_link`) turns each file:line into a link to the repository."""
     found, _ = match_rules(m.canvas.hotspots, sources)
     panels, ids = [], {}
     for name, rule in found.values():
         if rule and rule not in ids:
             ids[rule] = f"sf-rule-{len(ids)}"
-            panels.append(f'<div hidden id="{ids[rule]}">{_panel(rule, sources)}</div>')
+            panels.append(f'<div hidden id="{ids[rule]}">{_panel(rule, sources, link)}</div>')
     groups = {}
     for (x0, y0, x1, y1), key, name, _ in m.canvas.hotspots:
         rule = found[key][1]
         if rule:
-            groups.setdefault(key, (name, ids[rule], []))[2].append(
+            groups.setdefault(key, (name, ids[rule], rule, []))[3].append(
                 f'<rect x="{x0 - HOTSPOT_PAD:.1f}" y="{y0 - HOTSPOT_PAD:.1f}" width="{x1 - x0 + 2 * HOTSPOT_PAD:.1f}" '
                 f'height="{y1 - y0 + 2 * HOTSPOT_PAD:.1f}" rx="4"/>')
     hot = ['<g id="sf-hotspots">'] + [
-        f'<g class="sf-hot" data-panel="{pid}" tabindex="0" role="button" aria-label="{escape(name)}: show its rule">'
-        f'{"".join(rects)}</g>' for name, pid, rects in groups.values()] + ["</g>"]
+        f'<g class="sf-hot" data-panel="{pid}" data-rule="{escape(rule)}" tabindex="0" role="button" '
+        f'aria-label="{escape(str(name))}: show its rule">{"".join(rects)}</g>'
+        for name, pid, rule, rects in groups.values()] + ["</g>"]
     head, _, _ = m.svg.rpartition("</svg>")
     fill = {"TITLE": escape(str(title)), "SVG": head + "\n".join(hot) + "\n</svg>", "PANELS": "\n".join(panels),
             "THEME": f' class="{theme}"' if theme in ("light", "dark") else ""}
@@ -177,21 +223,30 @@ def html_page(m, sources, title="slitherFlow map", theme=None):
                                                                                       # in is read again
 
 
-def _panel(rule, sources):
+def _where(file, line, link):
+    """A rule's file:line (or a script's file), as a link to the repository if there is one."""
+    shown = escape(file) + (f":{line}" if line else "")
+    url = link(file, line) if link else None
+    if not url:
+        return f"<span>{shown}</span>"
+    return f'<a href="{escape(url)}" target="_blank" rel="noopener" title="Open in the repository">{shown}</a>'
+
+
+def _panel(rule, sources, link=None):
     src = sources[rule]
-    parts = [f'<div class="sf-head"><b>rule {escape(rule)}</b><span>{escape(src["file"])}:{src["line"]}</span></div>',
+    parts = [f'<div class="sf-head"><b>rule {escape(rule)}</b>{_where(src["file"], src["line"], link)}</div>',
              f'<pre><code>{highlight(src["code"])}</code></pre>']
     seen = {rule}
     while src.get("base") and src["base"] not in seen:      # `use rule a as b`, perhaps a made from another
         seen.add(src["base"])
         base_name, src = src["base"], sources[src["base"]]
         parts += [f'<div class="sf-head"><b>made from rule {escape(base_name)}</b>'
-                  f'<span>{escape(src["file"])}:{src["line"]}</span></div>',
+                  f'{_where(src["file"], src["line"], link)}</div>',
                   f'<pre><code>{highlight(src["code"])}</code></pre>']
     src = sources[rule]
     if src.get("script"):
         path, text, cut = src["script"]
-        parts += [f'<div class="sf-head"><b>script</b><span>{escape(path)}</span></div>',
+        parts += [f'<div class="sf-head"><b>script</b>{_where(path, None, link)}</div>',
                   f'<pre><code>{escape(text, quote=False)}</code></pre>']
         if cut:
             parts.append(f'<div class="sf-note">First {MAX_SCRIPT_LINES} lines only</div>')
@@ -266,7 +321,17 @@ PAGE = """<!doctype html>
   #panel:focus-visible { outline: 2px solid var(--k); }
   .sf-head { display: flex; justify-content: space-between; gap: 24px; padding: 8px 12px 0;
              font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
-  .sf-head span { color: var(--muted); }
+  .sf-head span, .sf-head a { color: var(--muted); }
+  .sf-head a:hover { color: var(--k); }
+  #panel-tools { display: none; position: sticky; top: 0; z-index: 1; justify-content: flex-end; gap: 6px;
+                 padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--edge); }
+  #panel.pinned #panel-tools { display: flex; }
+  #panel-tools button { height: 26px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 6px;
+                        background: var(--bg); color: var(--ink); font: 500 12.5px system-ui, sans-serif;
+                        cursor: pointer; }
+  #panel-tools button:hover { border-color: var(--k); }
+  #panel-tools button:focus-visible { outline: 2px solid var(--k); }
+  #panel-close { font-size: 16px !important; line-height: 1; }
   .sf-note { padding: 0 12px 8px; color: var(--muted); font-size: 12px; }
   #panel pre { margin: 0; padding: 8px 12px 12px; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas,
                monospace; white-space: pre; }
@@ -284,29 +349,41 @@ __SVG__
 </div>
 <p id="hint">Point at a station to see its rule; click to keep it open (Esc to close). Zoom with the buttons, a pinch,
 Ctrl or &#8984; + scroll, or a double-click; drag or scroll to move around.</p>
-<div id="panel" role="region" aria-label="Rule code" tabindex="-1"></div>
+<div id="panel" role="region" aria-label="Rule code" tabindex="-1">
+<div id="panel-tools">
+  <button type="button" id="panel-copy" title="Copy the rule's code">Copy code</button>
+  <button type="button" id="panel-link" title="Copy a link that opens the map at this step">Copy link</button>
+  <button type="button" id="panel-close" title="Close (Esc)" aria-label="Close">&times;</button>
+</div>
+<div id="panel-body"></div>
+</div>
 __PANELS__
 <script>
 (() => {
-  const panel = document.getElementById("panel");
+  const panel = document.getElementById("panel"), body = document.getElementById("panel-body");
   const pointers = new Map();                          // pointers down on the map (see the zoom code below)
   let pinned = null, shown = null;
   function show(g, x, y) {
     if (shown !== g) {
-      panel.innerHTML = document.getElementById(g.dataset.panel).innerHTML;
+      body.innerHTML = document.getElementById(g.dataset.panel).innerHTML;
       panel.scrollTop = 0;
       if (shown) shown.classList.remove("on");
       g.classList.add("on");
       shown = g;
     }
     panel.style.display = "block";
-    place(x, y);
+    place(x, y, g.getBoundingClientRect());
   }
-  function place(x, y) {
+  function place(x, y, box) {                          // beside (x, y), or else beside the station's box
     const w = panel.offsetWidth, h = panel.offsetHeight, pad = 12;
     let left = x + 16, top = y + 16;
-    if (left + w + pad > innerWidth) left = Math.max(pad, x - w - 16);
-    if (top + h + pad > innerHeight) top = y - h - 16 >= pad ? y - h - 16 : Math.max(pad, innerHeight - h - pad);
+    if (left + w + pad > innerWidth) left = box.left - w - 16;
+    if (left < pad) {                                  // no room on either side (a phone): below or above the station
+      left = Math.max(pad, Math.min(box.left, innerWidth - w - pad));
+      top = box.bottom + 8 + h + pad <= innerHeight ? box.bottom + 8
+          : box.top - 8 - h >= pad ? box.top - 8 - h : Math.max(pad, innerHeight - h - pad);
+    }
+    else if (top + h + pad > innerHeight) top = y - h - 16 >= pad ? y - h - 16 : Math.max(pad, innerHeight - h - pad);
     panel.style.left = left + "px";
     panel.style.top = top + "px";
   }
@@ -314,7 +391,11 @@ __PANELS__
     panel.style.display = "none";
     panel.classList.remove("pinned");
     if (shown) shown.classList.remove("on");
+    if (pinned) address("");
     shown = pinned = null;
+  }
+  function address(hash) {                             // the page's address names the open step, to share
+    try { history.replaceState(null, "", hash || location.pathname + location.search); } catch (e) {}
   }
   document.querySelectorAll(".sf-hot").forEach(g => {
     g.addEventListener("mouseenter", e => { if (!pinned && !pointers.size) show(g, e.clientX, e.clientY); });
@@ -338,33 +419,70 @@ __PANELS__
   });
   function pin(g, x, y) {
     pinned = null;
+    panel.classList.add("pinned");                     // first, so the panel is placed at its pinned size
     show(g, x, y);
     pinned = g;
-    panel.classList.add("pinned");
+    address("#rule=" + encodeURIComponent(g.dataset.rule));
   }
   panel.addEventListener("click", e => e.stopPropagation());
-  panel.addEventListener("keydown", e => {     // Tab from the panel carries on from its station
+  panel.addEventListener("keydown", e => {     // Tab goes through the panel's buttons and links, then on from its station
     if (e.key !== "Tab" || !pinned) return;
+    const items = [...panel.querySelectorAll("button, a[href]")], i = items.indexOf(document.activeElement);
+    if (i >= 0 && items[i + (e.shiftKey ? -1 : 1)]) return;
+    if (i < 0 && !e.shiftKey && items.length) { e.preventDefault(); items[0].focus(); return; }
     const all = [...document.querySelectorAll(".sf-hot")], next = all[all.indexOf(pinned) + (e.shiftKey ? -1 : 1)];
     e.preventDefault();
     hide();
     if (next) next.focus();
   });
+  function closePanel() {
+    const back = pinned;
+    hide();
+    if (back) back.focus({preventScroll: true});
+  }
+  document.getElementById("panel-close").addEventListener("click", closePanel);
+  function copy(text, button) {
+    const label = button.textContent;
+    const done = ok => {
+      button.textContent = ok ? "Copied" : "Copy failed";
+      setTimeout(() => { button.textContent = label; }, 1500);
+    };
+    const fallback = () => {                           // pages opened from a file may not get the clipboard API
+      const t = document.createElement("textarea");
+      t.value = text;
+      t.setAttribute("readonly", "");
+      t.style.cssText = "position: fixed; top: 0; left: 0; opacity: 0";
+      panel.appendChild(t);
+      t.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) {}
+      t.remove();
+      button.focus({preventScroll: true});
+      return ok;
+    };
+    if (navigator.clipboard && window.isSecureContext)
+      navigator.clipboard.writeText(text).then(() => done(true), () => done(fallback()));
+    else done(fallback());
+  }
+  document.getElementById("panel-copy").addEventListener("click", e => {
+    const code = body.querySelector("pre");
+    if (code) copy(code.textContent, e.currentTarget);
+  });
+  document.getElementById("panel-link").addEventListener("click", e => {
+    if (pinned) copy(location.href.split("#")[0] + "#rule=" + encodeURIComponent(pinned.dataset.rule), e.currentTarget);
+  });
   document.addEventListener("click", () => {
     if (pinned && !String(getSelection())) hide();       // not when a drag to select code ended outside the panel
   });
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && shown) {
-      const back = pinned;
-      hide();
-      if (back) back.focus({preventScroll: true});
-    }
+    if (e.key === "Escape" && shown) closePanel();
   });
 
   // Zoom and pan, by changing the SVG's viewBox: the hover areas are in the map's own units, so they keep working
   const map = document.getElementById("map"), svg = map.querySelector("svg");
   const full = svg.viewBox.baseVal, whole = {x: full.x, y: full.y, w: full.width, h: full.height};
-  const MAX_ZOOM = 8;
+  const MAX_ZOOM = 8, MAX_SCALE = 3;      // zoom in up to 8x the whole map, or more if needed for 3 px per map unit
+  const READABLE = 0.4, START_SCALE = 0.8;   // a first view below 0.4 px per unit is too small to read (see start)
   let fit, vb;
   svg.removeAttribute("width");
   svg.removeAttribute("height");
@@ -384,14 +502,14 @@ __PANELS__
     vb.y = Math.min(Math.max(vb.y, fit.y), fit.y + fit.h - vb.h);
     svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
     document.getElementById("zoom-out").disabled = z <= 1.001;
-    document.getElementById("zoom-in").disabled = z >= MAX_ZOOM - 0.001;
+    document.getElementById("zoom-in").disabled = vb.w <= narrowest() * 1.001;
   }
   function toMap(cx, cy) {
     const r = map.getBoundingClientRect();
     return {x: vb.x + (cx - r.left) / r.width * vb.w, y: vb.y + (cy - r.top) / r.height * vb.h};
   }
   function zoomAt(cx, cy, factor) {
-    const p = toMap(cx, cy), w = Math.min(fit.w, Math.max(fit.w / MAX_ZOOM, vb.w / factor)), s = w / vb.w;
+    const p = toMap(cx, cy), w = Math.min(fit.w, Math.max(narrowest(), vb.w / factor)), s = w / vb.w;
     vb = {x: p.x - (p.x - vb.x) * s, y: p.y - (p.y - vb.y) * s, w, h: vb.h * s};
     if (!pinned) hide();
     apply();
@@ -406,8 +524,42 @@ __PANELS__
     vb.y -= dy * vb.h / r.height;
     apply();
   }
+  function narrowest() {                                 // the viewBox width at the closest zoom
+    return Math.min(fit.w / MAX_ZOOM, map.clientWidth / MAX_SCALE);
+  }
   function reset() { fit = fitBox(); vb = {...fit}; apply(); }
+  function view(scale, x, y) {                           // show the map at `scale` px per unit, from (x, y)
+    vb = {w: map.clientWidth / scale, h: map.clientHeight / scale, x, y};
+    apply();
+  }
+  function start() {
+    // On a small screen the whole of a wide map is too small to read: start at the left end instead, as tall as
+    // the screen allows (and no bigger than START_SCALE), and leave Fit to show the whole map
+    reset();
+    const scale = map.clientWidth / fit.w;
+    if (scale >= READABLE) return;
+    const to = Math.min(START_SCALE, Math.max(map.clientWidth / whole.w, map.clientHeight / whole.h));
+    if (to <= scale * 1.2) return;
+    const w = map.clientWidth / to, h = map.clientHeight / to;
+    view(to, w < whole.w ? whole.x : whole.x + (whole.w - w) / 2, h < whole.h ? whole.y : whole.y + (whole.h - h) / 2);
+  }
+  function openLinked() {                                // a page address ending #rule=<rule> opens at that step
+    const m = location.hash.match(/^#rule=(.+)$/);
+    let want = null;
+    try { want = m && decodeURIComponent(m[1]); } catch (e) { return false; }
+    const g = want && [...document.querySelectorAll(".sf-hot")].find(h => h.dataset.rule === want);
+    if (!g || !map.clientWidth) return false;
+    const b = g.getBBox(), scale = Math.max(map.clientWidth / fit.w, Math.min(1, map.clientWidth / 600));
+    const w = map.clientWidth / scale, h = map.clientHeight / scale;
+    const narrow = map.clientWidth < 700;                // the panel opens to the right, or on a phone below
+    view(scale, b.x + b.width / 2 - w * (narrow ? 0.5 : 0.25), b.y + b.height / 2 - h * (narrow ? 0.15 : 0.4));
+    const r = g.getBoundingClientRect();
+    pin(g, r.right, r.top);
+    return true;
+  }
   reset();
+  if (!openLinked()) start();
+  addEventListener("hashchange", () => { if (!openLinked() && pinned) hide(); });
   new ResizeObserver(() => {                             // keep the zoom and the centre
     const z = fit.w / vb.w, cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2;
     fit = fitBox();

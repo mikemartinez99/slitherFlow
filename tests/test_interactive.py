@@ -1,6 +1,8 @@
 """The interactive HTML page: hovering over a station shows the Snakemake rule behind it."""
 import os
 import re
+import shutil
+import subprocess
 
 import pytest
 import yaml
@@ -384,3 +386,73 @@ def test_output_named_html_writes_the_page_and_the_svg(project):
     spec_path.write_text(yaml.safe_dump(SPEC), encoding="utf-8")
     main(["render", str(spec_path), "-o", str(project / "out.html"), "--project", str(project)])
     assert (project / "out.html").is_file() and (project / "out.svg").is_file()
+
+
+def with_repo(repo):
+    spec = yaml.safe_load(yaml.safe_dump(SPEC))
+    spec["repo"] = repo
+    return spec
+
+
+def git(folder, *args):
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                   check=True, capture_output=True)
+
+
+def test_each_hover_area_names_its_rule_for_links_to_a_step(project):
+    page = slitherflow.draw(SPEC).html(project)
+    assert sorted(re.findall(r'class="sf-hot" data-panel="sf-rule-\d+" data-rule="([^"]+)"', page)) == \
+        ["align", "all", "count", "trim_reads"]
+    assert 'id="panel-copy"' in page and 'id="panel-link"' in page and 'id="panel-close"' in page
+    assert "#rule=" in page
+
+
+def test_without_repo_the_files_are_not_links(project):
+    page = slitherflow.draw(SPEC).html(project)
+    assert "<a href" not in page and "<span>rules/align.smk:1</span>" in page
+
+
+def test_repo_links_each_file_and_line_to_the_default_branch_outside_git(project):
+    page = slitherflow.draw(with_repo("https://github.com/me/pipe.git/")).html(project)
+    assert 'href="https://github.com/me/pipe/blob/HEAD/rules/align.smk#L1"' in page
+    assert 'href="https://github.com/me/pipe/blob/HEAD/scripts/align.py"' in page
+    assert 'href="https://github.com/me/pipe/blob/HEAD/Snakefile#L6"' in page
+
+
+def test_repo_ref_and_gitlab(project):
+    page = slitherflow.draw(with_repo({"url": "https://gitlab.com/me/pipe", "ref": "v1.0"})).html(project)
+    assert 'href="https://gitlab.com/me/pipe/-/blob/v1.0/rules/align.smk#L1"' in page
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_repo_links_go_to_the_pushed_commit_and_allow_for_a_project_in_a_subfolder(tmp_path_factory, project):
+    repo = tmp_path_factory.mktemp("repo")
+    shutil.copytree(project, repo / "workflow")
+    git(repo, "init", "-q")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "x")
+    spec = with_repo("https://github.com/me/pipe")
+    assert "/blob/HEAD/workflow/rules/align.smk#L1" in slitherflow.draw(spec).html(repo / "workflow")  # not pushed
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")                                         # pushed
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert f"/blob/{head}/workflow/rules/align.smk#L1" in slitherflow.draw(spec).html(repo / "workflow")
+
+
+def test_a_script_outside_the_project_is_not_linked(project, tmp_path_factory):
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    (elsewhere / "x.py").write_text("print(1)\n", encoding="utf-8")
+    rel = os.path.relpath(elsewhere / "x.py", project / "rules")
+    (project / "rules" / "align.smk").write_text(ALIGN.replace("../scripts/align.py", rel), encoding="utf-8")
+    page = slitherflow.draw(with_repo("https://github.com/me/pipe")).html(project)
+    assert f"<span>{rel}</span>" in page
+
+
+@pytest.mark.parametrize("repo", ["javascript:alert(1)", 'https://x.org/"><script>alert(1)</script>', 42,
+                                  {"ref": "main"}, "github.com/me/pipe"])
+def test_a_repo_that_is_not_a_web_address_is_refused(project, repo):
+    with pytest.raises(SystemExit, match="repo must be"):
+        slitherflow.draw(with_repo(repo)).html(project)
+
+
+def test_repo_leaves_the_svg_unchanged():
+    assert slitherflow.draw(with_repo("https://github.com/me/pipe")).svg == slitherflow.draw(SPEC).svg
