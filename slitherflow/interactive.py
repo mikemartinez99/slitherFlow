@@ -286,7 +286,7 @@ def wrapped(code_html):
     lines = code_html.split("\n")
     for k, line in enumerate(lines):
         reopen = f'<span class="{open_cls}">' if open_cls else ""
-        indent = 0 if open_cls else len(line) - len(line.lstrip(" "))
+        indent = len(line) - len(line.lstrip(" "))     # in a multi-line string too: the spaces are text either way
         for m in SPAN_RE.finditer(line):
             open_cls = m.group(1)                   # None after a </span>; highlight's spans don't nest
         body = (f'<span class="sf-ind">{" " * indent}</span>' if indent else "") + reopen + line[indent:] + \
@@ -358,14 +358,15 @@ PAGE = """<!doctype html>
     html, body { height: auto; }
     #zoom, #hint, #help, #panel { display: none !important; }
     #map { flex: none; overflow: visible; }
-    #map svg { height: auto; }
+    #map svg { height: auto; max-height: 100vh; }      /* a tall map shrinks to fit one page */
+    .sf-glow { display: none; }
   }
   .sf-hot { cursor: pointer; outline: none; }
   .sf-hot rect { fill: transparent; }
   .sf-hot .sf-glow { pointer-events: none; }
   .sf-hot:hover .sf-glow, .sf-hot:focus .sf-glow, .sf-hot.on .sf-glow { fill: var(--hover); }
   .sf-hot:focus-visible .sf-glow { stroke: var(--k); stroke-width: 2; }
-  #panel { position: fixed; z-index: 10; display: none; max-width: min(680px, calc(100vw - 24px));
+  #panel { position: fixed; z-index: 10; display: none; width: max-content; max-width: min(680px, calc(100vw - 24px));
            max-height: 70vh; overflow: auto; background: var(--panel); color: var(--ink);
            border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
            pointer-events: none; }
@@ -488,6 +489,7 @@ __PANELS__
     });
   });
   function pin(g, x, y) {
+    toggleHelp(false);
     pinned = null;
     panel.classList.add("pinned");                     // first, so the panel is placed at its pinned size
     show(g, x, y);
@@ -497,9 +499,24 @@ __PANELS__
   panel.addEventListener("click", e => e.stopPropagation());
   panel.addEventListener("copy", e => {        // copying selected code keeps its hidden indents and line breaks
     const sel = getSelection();
-    const range = sel.rangeCount && sel.getRangeAt(0), within = range && range.commonAncestorContainer;
-    if (!within || !(within.nodeType === 1 ? within : within.parentElement).closest("pre")) return;
-    e.clipboardData.setData("text/plain", range.cloneContents().textContent);
+    if (!sel.rangeCount || sel.isCollapsed) return;
+    const range = sel.getRangeAt(0).cloneRange();
+    if (!body.contains(range.commonAncestorContainer)) return;
+    const node = range.startContainer, first = (node.nodeType === 1 ? node : node.parentElement).closest(".sf-ln");
+    if (first) {                               // from the start of a line's text: take its indent as well
+      const before = document.createRange();
+      before.setStart(first, 0);
+      before.setEnd(node, range.startOffset);
+      if (!before.toString().trim()) range.setStart(first, 0);
+    }
+    const box = document.createElement("div"); // laid out unwrapped, with the indents and line breaks showing
+    box.style.cssText = "position: fixed; left: -9999px; top: 0; white-space: pre-wrap";
+    box.appendChild(range.cloneContents());
+    box.querySelectorAll(".sf-ln, .sf-ind").forEach(s => { s.style.display = "inline"; });
+    document.body.appendChild(box);
+    const text = box.innerText;
+    box.remove();
+    e.clipboardData.setData("text/plain", text);
     e.preventDefault();
   });
   panel.addEventListener("keydown", e => {     // Tab goes through the panel's buttons and links, then on from its station
@@ -532,7 +549,7 @@ __PANELS__
       t.value = text;
       t.setAttribute("readonly", "");
       t.style.cssText = "position: fixed; top: 0; left: 0; opacity: 0";
-      panel.appendChild(t);
+      document.body.appendChild(t);
       t.select();
       let ok = false;
       try { ok = document.execCommand("copy"); } catch (e) {}
@@ -555,7 +572,9 @@ __PANELS__
     if (pinned && !String(getSelection())) hide();       // not when a drag to select code ended outside the panel
   });
   const help = document.getElementById("help"), helpButton = document.getElementById("help-button");
+  let helpFrom = null;                         // where the keyboard was when the help was opened
   function toggleHelp(open = !help.classList.contains("open")) {
+    if (open && !help.classList.contains("open")) helpFrom = document.activeElement;
     help.classList.toggle("open", open);
     helpButton.setAttribute("aria-expanded", open);
   }
@@ -564,7 +583,10 @@ __PANELS__
   help.addEventListener("pointerdown", e => e.stopPropagation());     // selecting its text doesn't pan the map
   document.addEventListener("click", () => toggleHelp(false));
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && help.classList.contains("open")) { toggleHelp(false); helpButton.focus(); }
+    if (e.key === "Escape" && help.classList.contains("open")) {
+      toggleHelp(false);
+      (helpFrom && helpFrom !== document.body ? helpFrom : helpButton).focus({preventScroll: true});
+    }
     else if (e.key === "Escape" && shown) closePanel();
   });
 
@@ -670,6 +692,7 @@ __PANELS__
   document.getElementById("zoom-out").addEventListener("click", e => { e.stopPropagation(); zoomCentre(1 / 1.5); });
   document.getElementById("zoom-fit").addEventListener("click", e => { e.stopPropagation(); reset(); });
   map.addEventListener("wheel", e => {
+    if (e.target.closest("#help")) return;
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? map.clientHeight : 1;
     if (e.ctrlKey || e.metaKey) {                        // a trackpad pinch arrives as ctrl + wheel
@@ -733,11 +756,12 @@ __PANELS__
     if (dragged) { e.stopPropagation(); dragged = false; }
   }, true);
   document.addEventListener("keydown", e => {
-    if (e.target.closest && e.target.closest("#panel") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "?") { toggleHelp(); return; }
+    if (e.target.closest && e.target.closest("#panel, #help")) return;
     if (e.key === "+" || e.key === "=") zoomCentre(1.5);
     else if (e.key === "-" || e.key === "_") zoomCentre(1 / 1.5);
     else if (e.key === "0") reset();
-    else if (e.key === "?") toggleHelp();
     else if (e.key.startsWith("Arrow")) {
       const step = e.shiftKey ? 320 : 80, [dx, dy] = {ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1],
                                                        ArrowDown: [0, -1]}[e.key] || [0, 0];
