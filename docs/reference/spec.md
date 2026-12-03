@@ -95,6 +95,7 @@ footnote: "One line of explanation under the legend."
 | `label: above` / `below` | Which side the label goes on. By default it goes away from the trunk (or, on a branch, away from its parent line), and moves to the other side if a line is in the way. On a [portrait](../guide/layout.md#portrait-maps) map, `above` is the left and `below` the right |
 | `outputs` | File icons: a list of `{file, label, color, dx, dy, label_side}`. `dx` and `dy` move the icon right and down on the page, on a [portrait](../guide/layout.md#portrait-maps) map too |
 | `feeds` | A list of `{line, station}` that this step also feeds into. The target has to be further along the map, on a different line |
+| `rule` | The Snakemake rule behind this step, shown when you point at the station on the [`--html` page](../guide/customizing.md#show-each-steps-code). Drafts fill it in |
 
 ## Terminus
 
@@ -105,6 +106,7 @@ footnote: "One line of explanation under the legend."
 | `file` | Draw an output icon with this file type |
 | `x` | Exact position along the map: horizontal, or vertical on a [portrait](../guide/layout.md#portrait-maps) map |
 | `outputs` | Extra file icons, as for stations |
+| `rule` | The Snakemake rule behind it, as for stations |
 
 ## Style
 

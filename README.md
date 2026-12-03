@@ -22,6 +22,7 @@ slitherFlow turns a Snakemake pipeline into a subway-map figure, in the style of
       <p><b>Shows every optional step</b><br/>with <code>--scan</code> or whatever your pipeline config passes</p>
       <p><b>Keeps maps as plain YAML</b><br/>so the map is fully flexible and customizable</p>
       <p><b>Writes SVG, PNG, and PDF</b><br/>with fully editable vector text</p>
+      <p><b>Shows the code behind each step</b><br/>on an interactive page: point at a station to see its rule</p>
     </td>
   </tr>
 </table>

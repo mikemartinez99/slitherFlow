@@ -9,7 +9,7 @@ input: {label: "Input", sublabel: "", file: "IN"}   # file: text on the input ic
 
 trunk:                      # steps every run goes through
   stations:
-    - {name: "Trimming", tool: ""}
+    - {name: "Trimming", tool: "", rule: trimming}
   lines: [line1, line3, line2]   # top -> bottom on the trunk
 
 lines:
@@ -18,26 +18,26 @@ lines:
     row: -1            # negative = above the trunk
     to: "none"
     stations:
-      - {name: "Trimmed fastqc", tool: ""}
+      - {name: "Trimmed fastqc", tool: "", rule: trimmed_fastqc}
   line2:
     name: "Seqcluster"
     row: 1
     to: "none"
     stations:
-      - {name: "Seqcluster", tool: ""}
-      - {name: "Collapsed hairpin aln", tool: ""}
-      - {name: "Mirtop", tool: ""}
-      - {name: "Pivot isomirs longer", tool: ""}
-      - {name: "Collate isomir table", tool: ""}
-      - {name: "Pca plots", tool: ""}
+      - {name: "Seqcluster", tool: "", rule: seqcluster}
+      - {name: "Collapsed hairpin aln", tool: "", rule: collapsed_hairpin_aln}
+      - {name: "Mirtop", tool: "", rule: miRtop}
+      - {name: "Pivot isomirs longer", tool: "", rule: pivot_isomirs_longer}
+      - {name: "Collate isomir table", tool: "", rule: collate_isomir_table}
+      - {name: "Pca plots", tool: "", rule: pca_plots}
   line3:
     name: "Mirbase padded aln"
     row: 0
     to: "none"
     stations:
-      - {name: "Mirbase padded aln", tool: ""}
-      - {name: "Genome alignment", tool: ""}
-      - {name: "Genome stats", tool: ""}
+      - {name: "Mirbase padded aln", tool: "", rule: mirbase_padded_aln}
+      - {name: "Genome alignment", tool: "", rule: genome_alignment}
+      - {name: "Genome stats", tool: "", rule: genome_stats}
   side4:
     name: "Make fastqc config"
     from: "input"
@@ -45,33 +45,33 @@ lines:
     # optional: true       # uncomment to draw it dashed, if these steps only run for some configs
     to: "none"
     stations:
-      - {name: "Make fastqc config", tool: ""}
+      - {name: "Make fastqc config", tool: "", rule: make_fastqc_config}
   branch5:                    # branch of line3 (same colour and legend entry)
     from: {line: line3, station: "Mirbase padded aln"}
     row: -0.6            # negative = above the trunk
     to: "none"
     stations:
-      - {name: "Mature mirbase stats", tool: ""}
+      - {name: "Mature mirbase stats", tool: "", rule: mature_mirbase_stats}
   branch6:                    # branch of line2 (same colour and legend entry)
     from: {line: line2, station: "Collapsed hairpin aln"}
     row: 1.6
     to: "none"
     stations:
-      - {name: "Hairpin stats", tool: ""}
+      - {name: "Hairpin stats", tool: "", rule: hairpin_stats}
   branch7:                    # branch of line3 (same colour and legend entry)
     from: {line: line3, station: "Genome alignment"}
     row: -1.2            # negative = above the trunk
     to: "terminus"
     stations:
-      - {name: "Genome featureCounts", tool: ""}
+      - {name: "Genome featureCounts", tool: "", rule: genome_featureCounts}
   branch8:                    # branch of line2 (same colour and legend entry)
     from: {line: line2, station: "Mirtop"}
     row: 0.4
     to: "none"
     stations:
-      - {name: "Mirtop stats", tool: ""}
+      - {name: "Mirtop stats", tool: "", rule: mirtop_stats}
 
 # terminus: rule 'alignment_metrics_counts', the end rule that collects from the most rules (3 inputs)
-terminus: {name: "Alignment metrics counts", sublabel: "", row: 0}   # add file: "<type>" for an output icon
+terminus: {name: "Alignment metrics counts", sublabel: "", rule: alignment_metrics_counts, row: 0}   # add file: "<type>" for an output icon
 
 footnote: ""

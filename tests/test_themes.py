@@ -81,7 +81,7 @@ def test_map_displays_itself_in_jupyter():
 def test_map_save_svg_and_rejects_unknown_formats(tmp_path):
     m = slitherflow.draw(SPEC_PATH)
     assert m.save(tmp_path / "map.svg").read_text(encoding="utf-8") == m.svg
-    with pytest.raises(ValueError, match="use .svg, .png or .pdf"):
+    with pytest.raises(ValueError, match="use .svg, .png, .pdf or .html"):
         m.save(tmp_path / "map.jpg")
 
 

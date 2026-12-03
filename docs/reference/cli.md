@@ -43,6 +43,8 @@ slitherflow --version
 | `--portrait` | `auto`, `render`, `preview` | Draw the map running down the page instead of across it. Overrides the spec's `orientation:` without changing the file (there's no `--landscape`: to draw a portrait spec across the page, remove its `orientation:`). See [Portrait maps](../guide/layout.md#portrait-maps). |
 | `--png` | `auto`, `render` | Also write a PNG at 3× resolution. Needs `rsvg-convert`. |
 | `--pdf` | `auto`, `render` | Also write a vector PDF. Needs `rsvg-convert`. |
+| `--html` | `auto`, `render` | Also write an `.html` page where pointing at a station shows its Snakemake rule. See [Show each step's code](../guide/customizing.md#show-each-steps-code). |
+| `--project DIR` | `render` | With `--html`: the Snakemake project to take the rule code from (default: the spec's folder). |
 | `--strict` | `auto`, `render` | Exit with an error if the [overlap check](../guide/layout.md#overlap-check) finds anything. Useful in CI. |
 
 ## Live preview (`preview`)
