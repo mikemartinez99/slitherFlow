@@ -248,7 +248,7 @@ def _where(file, line, link):
 
 def _panel(rule, sources, link=None):
     src = sources[rule]
-    parts = [f'<div class="sf-head"><b>rule {escape(rule)}</b>{_where(src["file"], src["line"], link)}</div>',
+    parts = [f'<div class="sf-head">{_where(src["file"], src["line"], link)}</div>',      # the code names the rule
              f'<pre><code>{wrapped(highlight(src["code"]))}</code></pre>']
     seen = {rule}
     while src.get("base") and src["base"] not in seen:      # `use rule a as b`, perhaps a made from another

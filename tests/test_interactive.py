@@ -107,6 +107,7 @@ def test_html_page_has_a_hover_area_and_a_panel_for_each_matched_station(project
     for pid in hot:
         assert f'<div hidden id="{pid}">' in page
     assert "rules/align.smk:1" in page and "scripts/align.py" in page and "a &lt; b" in page
+    assert "<b>rule " not in page                     # the code itself starts with "rule name:"
     assert page.count("<svg") == 1 and "<script src" not in page     # self-contained
     assert "<title>Toy</title>" in page
 
@@ -131,12 +132,11 @@ def test_rule_keys_leave_the_svg_unchanged():
 
 def page_groups(page):
     """{rule shown: [[rects (x0, y0, x1, y1)] of each hover area showing it]}, read back from the page."""
-    rule_of = dict(re.findall(r'<div hidden id="(sf-rule-\d+)"><div class="sf-head"><b>rule ([^<]+)</b>', page))
     groups = {}
-    for pid, body in re.findall(r'<g class="sf-hot" data-panel="(sf-rule-\d+)"[^>]*>(.*?)</g>', page):
+    for rule, body in re.findall(r'<g class="sf-hot" data-panel="sf-rule-\d+" data-rule="([^"]+)"[^>]*>(.*?)</g>', page):
         rects = [(float(x), float(y), float(x) + float(w), float(y) + float(h)) for x, y, w, h in
                  re.findall(r'<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)"', body)]
-        groups.setdefault(rule_of[pid], []).append(rects)
+        groups.setdefault(rule, []).append(rects)
     return groups
 
 
