@@ -188,7 +188,7 @@ style: {font: "Helvetica", line_width: 8}
 
 ## Show each step's code
 
-`--html` also writes an interactive page next to the map. When you point at a station, it shows the Snakemake rule behind that station. Click a station to keep its rule open: you can then scroll it, copy the code, or copy a link to that step. Press Esc or × to close it. The page fills the window: zoom with the + / − / Fit buttons, a pinch, Ctrl or ⌘ + scroll, a double-click or the `+`, `-` and `0` keys, and drag or scroll to move around a big map. On a phone, a wide map starts at its left end, big enough to read; Fit shows the whole map.
+`--html` also writes an interactive page next to the map. When you point at a station, it shows the Snakemake rule behind that station. Click a station to keep its rule open: you can then scroll it, copy the code, or copy a link to that step. Press Esc or × to close it. The page fills the window: zoom with the + / − / Fit buttons, a pinch, Ctrl or ⌘ + scroll, a double-click or the `+`, `-` and `0` keys, and drag, scroll or use the arrow keys to move around a big map. The ? button (or the `?` key) lists all of this on the page. Printing the page prints the whole map. On a phone, a wide map starts at its left end, big enough to read; Fit shows the whole map.
 
 ```shell
 slitherflow render my-pipeline_subway.yaml --html --project path/to/pipeline

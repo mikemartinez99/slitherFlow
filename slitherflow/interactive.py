@@ -344,6 +344,22 @@ PAGE = """<!doctype html>
   #zoom button:hover { border-color: var(--k); }
   #zoom button:focus-visible { outline: 2px solid var(--k); }
   #hint { text-align: center; color: var(--muted); font-size: 13px; margin: 0; padding: 6px 12px 8px; }
+  kbd { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 1px 5px;
+        border: 1px solid var(--edge); border-radius: 4px; background: var(--panel); }
+  #help { position: absolute; top: 52px; right: 12px; z-index: 5; display: none; max-width: min(380px, calc(100% - 24px));
+          padding: 10px 14px; background: var(--panel); color: var(--ink); border: 1px solid var(--edge);
+          border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); font-size: 13px; cursor: auto;
+          user-select: text; -webkit-user-select: text; }
+  #help.open { display: block; }
+  #help dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin: 0; }
+  #help dt { font-weight: 600; }
+  #help dd { margin: 0; color: var(--muted); }
+  @media print {
+    html, body { height: auto; }
+    #zoom, #hint, #help, #panel { display: none !important; }
+    #map { flex: none; overflow: visible; }
+    #map svg { height: auto; }
+  }
   .sf-hot { cursor: pointer; outline: none; }
   .sf-hot rect { fill: transparent; }
   .sf-hot .sf-glow { pointer-events: none; }
@@ -383,10 +399,22 @@ __SVG__
   <button type="button" id="zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
   <button type="button" id="zoom-out" title="Zoom out (-)" aria-label="Zoom out">&minus;</button>
   <button type="button" id="zoom-fit" title="Show the whole map (0)" aria-label="Show the whole map">Fit</button>
+  <button type="button" id="help-button" title="Controls (?)" aria-label="Controls" aria-expanded="false"
+          aria-controls="help">?</button>
+</div>
+<div id="help" role="dialog" aria-label="Controls">
+<dl>
+  <dt>See a step's code</dt><dd>Point at or tap its station. Click to keep it open; <kbd>Esc</kbd> or &times; closes it</dd>
+  <dt>Zoom</dt><dd><kbd>+</kbd> <kbd>&minus;</kbd>, a pinch, Ctrl or &#8984; + scroll, or a double-click
+                   (Shift + double-click zooms out)</dd>
+  <dt>Move around</dt><dd>Drag, scroll, or the arrow keys</dd>
+  <dt>Whole map</dt><dd>Fit, or <kbd>0</kbd></dd>
+  <dt>Keyboard</dt><dd><kbd>Tab</kbd> goes from station to station; <kbd>Enter</kbd> opens one</dd>
+  <dt>Share a step</dt><dd>Copy link, in a step's open code</dd>
+</dl>
 </div>
 </div>
-<p id="hint">Point at a station to see its rule; click to keep it open (Esc to close). Zoom with the buttons, a pinch,
-Ctrl or &#8984; + scroll, or a double-click; drag or scroll to move around.</p>
+<p id="hint">Point at a station to see its code; click it to keep the code open. More controls: <kbd>?</kbd></p>
 <div id="panel" role="region" aria-label="Rule code" tabindex="-1">
 <div id="panel-tools">
   <button type="button" id="panel-copy" title="Copy the rule's code">Copy code</button>
@@ -526,8 +554,18 @@ __PANELS__
   document.addEventListener("click", () => {
     if (pinned && !String(getSelection())) hide();       // not when a drag to select code ended outside the panel
   });
+  const help = document.getElementById("help"), helpButton = document.getElementById("help-button");
+  function toggleHelp(open = !help.classList.contains("open")) {
+    help.classList.toggle("open", open);
+    helpButton.setAttribute("aria-expanded", open);
+  }
+  helpButton.addEventListener("click", e => { e.stopPropagation(); toggleHelp(); });
+  help.addEventListener("click", e => e.stopPropagation());
+  help.addEventListener("pointerdown", e => e.stopPropagation());     // selecting its text doesn't pan the map
+  document.addEventListener("click", () => toggleHelp(false));
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && shown) closePanel();
+    if (e.key === "Escape" && help.classList.contains("open")) { toggleHelp(false); helpButton.focus(); }
+    else if (e.key === "Escape" && shown) closePanel();
   });
 
   // Zoom and pan, by changing the SVG's viewBox: the hover areas are in the map's own units, so they keep working
@@ -644,7 +682,7 @@ __PANELS__
     }
   }, {passive: false});
   map.addEventListener("dblclick", e => {
-    if (e.target.closest("#zoom")) return;
+    if (e.target.closest("#zoom, #help")) return;
     e.preventDefault();
     zoomAt(e.clientX, e.clientY, e.shiftKey ? 1 / 2 : 2);
   });
@@ -699,7 +737,27 @@ __PANELS__
     if (e.key === "+" || e.key === "=") zoomCentre(1.5);
     else if (e.key === "-" || e.key === "_") zoomCentre(1 / 1.5);
     else if (e.key === "0") reset();
+    else if (e.key === "?") toggleHelp();
+    else if (e.key.startsWith("Arrow")) {
+      const step = e.shiftKey ? 320 : 80, [dx, dy] = {ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1],
+                                                       ArrowDown: [0, -1]}[e.key] || [0, 0];
+      e.preventDefault();
+      if (!pinned) hide();
+      panBy(dx * step, dy * step);
+    }
   });
+  // Printing shows the whole map on the page, then the view comes back
+  let beforePrint = null;
+  addEventListener("beforeprint", () => {
+    beforePrint = {...vb};
+    svg.setAttribute("viewBox", `${whole.x} ${whole.y} ${whole.w} ${whole.h}`);
+  });
+  addEventListener("afterprint", () => { if (beforePrint) { vb = beforePrint; apply(); } });
+  if (whole.w > whole.h) {                               // a wide map prints across the page
+    const page = document.createElement("style");
+    page.textContent = "@page { size: landscape; }";
+    document.head.appendChild(page);
+  }
   map.addEventListener("focusin", e => {                 // bring a station reached with Tab into view
     const g = e.target.closest && e.target.closest(".sf-hot");
     if (!g || !g.matches(":focus-visible")) return;      // not the focus a mouse press gives

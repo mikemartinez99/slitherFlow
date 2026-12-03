@@ -514,3 +514,10 @@ def test_a_line_is_indented_by_its_own_leading_spaces(project):
     html = wrapped(highlight('rule a:\n    shell: "x"\n'))
     assert '<span class="sf-ln" style="--i:4ch"><span class="sf-ind">    </span><span class="k">shell</span>' in html
     assert 'white-space: pre-wrap' in slitherflow.draw(SPEC).html(project)
+
+
+def test_the_page_lists_its_controls_and_prints_the_whole_map(project):
+    page = slitherflow.draw(SPEC).html(project)
+    assert 'id="help-button"' in page and 'id="help" role="dialog"' in page and "<kbd>?</kbd>" in page
+    assert "ArrowLeft" in page                                   # the arrow keys pan
+    assert "@media print" in page and 'addEventListener("beforeprint"' in page
