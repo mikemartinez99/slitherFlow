@@ -249,19 +249,19 @@ def _where(file, line, link):
 def _panel(rule, sources, link=None):
     src = sources[rule]
     parts = [f'<div class="sf-head"><b>rule {escape(rule)}</b>{_where(src["file"], src["line"], link)}</div>',
-             f'<pre><code>{highlight(src["code"])}</code></pre>']
+             f'<pre><code>{wrapped(highlight(src["code"]))}</code></pre>']
     seen = {rule}
     while src.get("base") and src["base"] not in seen:      # `use rule a as b`, perhaps a made from another
         seen.add(src["base"])
         base_name, src = src["base"], sources[src["base"]]
         parts += [f'<div class="sf-head"><b>made from rule {escape(base_name)}</b>'
                   f'{_where(src["file"], src["line"], link)}</div>',
-                  f'<pre><code>{highlight(src["code"])}</code></pre>']
+                  f'<pre><code>{wrapped(highlight(src["code"]))}</code></pre>']
     src = sources[rule]
     if src.get("script"):
         path, text, cut = src["script"]
         parts += [f'<div class="sf-head"><b>script</b>{_where(path, None, link)}</div>',
-                  f'<pre><code>{escape(text, quote=False)}</code></pre>']
+                  f'<pre><code>{wrapped(escape(text, quote=False))}</code></pre>']
         if cut:
             parts.append(f'<div class="sf-note">First {MAX_SCRIPT_LINES} lines only</div>')
     return "".join(parts)
@@ -272,6 +272,27 @@ TOKEN_RE = re.compile(
     r'|(?P<string>[rRfFbBuU]{0,2}(?:"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'))'
     r'|^(?P<rule>\s*(?:rule|checkpoint|use\s+rule))\b'
     r'|^(?P<dindent>\s+)(?P<directive>[A-Za-z_]\w*)(?=\s*:)', re.M)
+
+
+SPAN_RE = re.compile(r'<span class="(\w+)">|</span>')
+
+
+def wrapped(code_html):
+    """Code (as HTML from `highlight`) laid out to wrap: each line is a block whose wrapped part is indented past
+    the line's own indent. The leading spaces and the line breaks are kept, hidden, so copying the code gives it
+    back exactly as written. A highlight that runs over several lines (a multi-line string) is closed at the end
+    of each line and opened again on the next."""
+    out, open_cls = [], None
+    lines = code_html.split("\n")
+    for k, line in enumerate(lines):
+        reopen = f'<span class="{open_cls}">' if open_cls else ""
+        indent = 0 if open_cls else len(line) - len(line.lstrip(" "))
+        for m in SPAN_RE.finditer(line):
+            open_cls = m.group(1)                   # None after a </span>; highlight's spans don't nest
+        body = (f'<span class="sf-ind">{" " * indent}</span>' if indent else "") + reopen + line[indent:] + \
+            ("</span>" if open_cls else "") + ('<span class="sf-ind">\n</span>' if k < len(lines) - 1 else "")
+        out.append(f'<span class="sf-ln" style="--i:{indent}ch">{body}</span>')
+    return "".join(out)
 
 
 def highlight(code):
@@ -349,7 +370,9 @@ PAGE = """<!doctype html>
   #panel-close { font-size: 16px !important; line-height: 1; }
   .sf-note { padding: 0 12px 8px; color: var(--muted); font-size: 12px; }
   #panel pre { margin: 0; padding: 8px 12px 12px; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas,
-               monospace; white-space: pre; }
+               monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #panel pre .sf-ln { display: block; min-height: 1.5em; padding-left: calc(var(--i) + 4ch); text-indent: -4ch; }
+  #panel pre .sf-ind { display: none; }     /* the indent is drawn by the padding, so a long word can start there */
   .k { color: var(--k); font-weight: 600; } .s { color: var(--s); } .c { color: var(--c); font-style: italic; }
 </style>
 </head>
@@ -444,6 +467,13 @@ __PANELS__
     address("#rule=" + encodeURIComponent(g.dataset.rule));
   }
   panel.addEventListener("click", e => e.stopPropagation());
+  panel.addEventListener("copy", e => {        // copying selected code keeps its hidden indents and line breaks
+    const sel = getSelection();
+    const range = sel.rangeCount && sel.getRangeAt(0), within = range && range.commonAncestorContainer;
+    if (!within || !(within.nodeType === 1 ? within : within.parentElement).closest("pre")) return;
+    e.clipboardData.setData("text/plain", range.cloneContents().textContent);
+    e.preventDefault();
+  });
   panel.addEventListener("keydown", e => {     // Tab goes through the panel's buttons and links, then on from its station
     if (e.key !== "Tab" || !pinned) return;
     const items = [...panel.querySelectorAll("button, a[href]")], i = items.indexOf(document.activeElement);

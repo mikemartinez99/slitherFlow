@@ -492,3 +492,25 @@ def test_each_hover_area_is_highlighted_by_one_box_around_all_of_it(project):
             assert x <= float(bx) and y <= float(by) and float(bx) + float(bw) <= x + w + 0.1 \
                 and float(by) + float(bh) <= y + h + 0.1
     assert ".sf-hot:hover .sf-glow" in page and ".sf-hot:hover rect" not in page
+
+
+def test_wrapped_code_gives_back_exactly_what_was_written(project, awkward):
+    """Each line is a block with its indent hidden (so long lines wrap under it); the text, as Copy code reads it,
+    must still be the code exactly, and every line's highlight spans must be closed within it."""
+    from html import unescape
+    from slitherflow.interactive import highlight, wrapped
+    codes = [r["code"] for r in awkward.values()] + [SNAKEFILE, ALIGN, TRICKY, '  x = """a\n\n   b"""\n\ty\n']
+    for code in codes:
+        html = wrapped(highlight(code))
+        assert unescape(re.sub(r"<[^>]+>", "", html)) == code
+        lines = html.split('<span class="sf-ln"')[1:]
+        assert len(lines) == code.count("\n") + 1
+        for line in lines:
+            assert line.count("<span") == line.count("</span>") - 1      # balanced, plus the line's own close
+
+
+def test_a_line_is_indented_by_its_own_leading_spaces(project):
+    from slitherflow.interactive import highlight, wrapped
+    html = wrapped(highlight('rule a:\n    shell: "x"\n'))
+    assert '<span class="sf-ln" style="--i:4ch"><span class="sf-ind">    </span><span class="k">shell</span>' in html
+    assert 'white-space: pre-wrap' in slitherflow.draw(SPEC).html(project)
