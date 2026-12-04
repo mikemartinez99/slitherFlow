@@ -8,7 +8,6 @@ import io
 import os
 import re
 import subprocess
-import sys
 import tokenize
 from html import escape
 from pathlib import Path, PurePosixPath
@@ -29,7 +28,8 @@ def rule_sources(project):
     """Every rule in the project's Snakefiles and .smk files: {name: {"file", "line", "code", "script"}}.
 
     "file" is relative to the project, "line" counts from 1, and "code" is the rule's block as written. "script" is
-    (path, text, cut_short) for a rule whose `script:` names a file that exists, else None. A rule made with
+    (path, text, cut_short) for a rule whose `script:` names a file that exists in the project, else None; a rule
+    whose `script:` is outside the project has "script_outside": the path as written. A rule made with
     `use rule a as b` also has "base": a, if a is a rule in the project. A rule defined more than once (say on both
     sides of an `if`) keeps its first definition. Rules that only exist in a module (`use rule * from m`) aren't
     found."""
@@ -49,8 +49,11 @@ def rule_sources(project):
             end = ends.after(i, indent)
             code = "\n".join(lines[i:end])
             if name not in rules:
+                script, outside = _script(code, path.parent, project)
                 rules[name] = {"file": _relative(path, project), "line": i + 1, "code": _dedent(lines[i:end], indent),
-                               "script": _script(code, path.parent, project)}
+                               "script": script}
+                if outside:
+                    rules[name]["script_outside"] = outside
                 if use and not use.group(3):
                     bases[name] = use.group(2)
             i = end
@@ -118,19 +121,20 @@ def _dedent(lines, indent):
 
 
 def _script(code, folder, project):
-    """The file a rule's `script:` names (relative to the Snakefile the rule is in, as Snakemake reads it)."""
+    """The file a rule's `script:` names (relative to the Snakefile the rule is in, as Snakemake reads it), as
+    (script, outside): script is (path, text, cut_short) or None. A script outside the project is left out, so a
+    page sent to others holds only the pipeline's own files; outside is then its path as written, else None."""
     m = SCRIPT_RE.search(code)
     if not m or "{" in m.group(2):                 # a path built from wildcards or params can't be followed
-        return None
+        return None, None
     path = (folder / m.group(2)).resolve()
+    if not path.is_relative_to(project):
+        return None, m.group(2)
     if not path.is_file() or path.stat().st_size > MAX_SCRIPT_BYTES:
-        return None
+        return None, None
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    try:
-        shown = path.relative_to(project).as_posix()
-    except ValueError:                             # outside the project: as written, not the full path on this computer
-        shown = m.group(2)
-    return shown, "\n".join(lines[:MAX_SCRIPT_LINES]), len(lines) > MAX_SCRIPT_LINES
+    return (path.relative_to(project).as_posix(), "\n".join(lines[:MAX_SCRIPT_LINES]),
+            len(lines) > MAX_SCRIPT_LINES), None
 
 
 REPO_URL_RE = re.compile(r"^https?://[^\s\"'<>`@?#/]+(/[^\s\"'<>`@?#]*)?$")   # no user:password@, ?query or #part
@@ -141,15 +145,17 @@ def source_link(repo, project):
     web address of a file and line shown on the page (None for a file outside the project); None without `repo:`.
 
     Without a `ref:` the links go to the commit the project is at, if that commit is on a branch you have pushed
-    (so the lines match the code on the page), else to the repository's default branch."""
+    (so the lines match the code on the page), else to the repository's default branch. Raises ValueError for a
+    `repo:` that isn't a web address, or a `ref:` that isn't a non-empty string."""
     if repo is None:
         return None
     url, ref = (repo.get("url"), repo.get("ref")) if isinstance(repo, dict) else (repo, None)
     if not isinstance(url, str) or not REPO_URL_RE.match(url.strip()) or re.search(r"/(tree|blob)/", url):
-        sys.exit(f"repo must be the web address of the pipeline's repository, such as https://github.com/me/pipeline "
-                 f"(no user name or password, and not a page within it), not {url!r}")
+        raise ValueError(f"repo must be the web address of the pipeline's repository, such as "
+                         f"https://github.com/me/pipeline (no user name or password, and not a page within it), "
+                         f"not {url!r}")
     if ref is not None and (not isinstance(ref, str) or not ref.strip()):
-        sys.exit(f"repo's ref must be a branch, tag or commit, not {ref!r}")
+        raise ValueError(f"repo's ref must be a branch, tag or commit, not {ref!r}")
     url = url.strip().rstrip("/")
     url = url[:-4] if url.endswith(".git") else url
     within = PurePosixPath(_git(project, "rev-parse", "--show-prefix") or "")   # the project may be a folder in it

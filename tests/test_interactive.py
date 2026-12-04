@@ -284,12 +284,19 @@ def test_a_long_script_is_cut_short(project):
     assert "First 400 lines only" in slitherflow.draw(SPEC).html(project)
 
 
-def test_a_script_outside_the_project_is_shown_as_written(project, tmp_path_factory):
+def test_a_script_outside_the_project_is_left_out(project, tmp_path_factory, capsys):
     outside = tmp_path_factory.mktemp("elsewhere")
-    (outside / "o.py").write_text("print(1)\n", encoding="utf-8")
+    (outside / "o.py").write_text("print('private')\n", encoding="utf-8")
     rel = os.path.relpath(outside / "o.py", project / "rules")
     (project / "rules" / "align.smk").write_text(ALIGN.replace("../scripts/align.py", rel), encoding="utf-8")
-    assert rule_sources(project)["align"]["script"][0] == rel
+    align = rule_sources(project)["align"]
+    assert align["script"] is None and align["script_outside"] == rel
+    assert "private" not in slitherflow.draw(SPEC).html(project)
+    spec_path = project / "toy.yaml"
+    spec_path.write_text(yaml.safe_dump(SPEC), encoding="utf-8")
+    main(["render", str(spec_path), "--html", "--project", str(project)])
+    assert f"rule 'align': its script {rel} is outside" in capsys.readouterr().err
+    assert "private" not in (project / "toy.html").read_text(encoding="utf-8")
 
 
 def test_nothing_from_the_spec_or_the_code_can_break_out_of_the_page(project):
@@ -439,21 +446,12 @@ def test_repo_links_go_to_the_pushed_commit_and_allow_for_a_project_in_a_subfold
     assert f"/blob/{head}/workflow/rules/align.smk#L1" in slitherflow.draw(spec).html(repo / "workflow")
 
 
-def test_a_script_outside_the_project_is_not_linked(project, tmp_path_factory):
-    elsewhere = tmp_path_factory.mktemp("elsewhere")
-    (elsewhere / "x.py").write_text("print(1)\n", encoding="utf-8")
-    rel = os.path.relpath(elsewhere / "x.py", project / "rules")
-    (project / "rules" / "align.smk").write_text(ALIGN.replace("../scripts/align.py", rel), encoding="utf-8")
-    page = slitherflow.draw(with_repo("https://github.com/me/pipe")).html(project)
-    assert f"<span>{rel}</span>" in page
-
-
 @pytest.mark.parametrize("repo", ["javascript:alert(1)", 'https://x.org/"><script>alert(1)</script>', 42,
                                   {"ref": "main"}, "github.com/me/pipe", "https://me:token@github.com/me/pipe",
                                   "https://github.com/me/pipe/tree/main", "https://github.com/me/pipe#readme",
                                   {"url": "https://github.com/me/pipe", "ref": ""}])
 def test_a_repo_that_is_not_a_web_address_is_refused(project, repo):
-    with pytest.raises(SystemExit, match="repo"):
+    with pytest.raises(ValueError, match="repo"):
         slitherflow.draw(with_repo(repo)).html(project)
 
 
@@ -464,7 +462,7 @@ def test_repo_leaves_the_svg_unchanged():
 def test_a_bad_repo_stops_before_anything_is_written(project):
     spec_path = project / "toy.yaml"
     spec_path.write_text(yaml.safe_dump(with_repo("https://github.com/me/pipe/tree/main")), encoding="utf-8")
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit, match="repo must be the web address"):
         main(["render", str(spec_path), "--html", "--project", str(project)])
     assert not (project / "toy.svg").exists()
 

@@ -46,7 +46,10 @@ def render_file(spec_path, out, png=False, pdf=False, strict=False, palette=None
             sys.exit(f"project directory not found: {project}")
     m = draw(spec_path, palette=palette, theme=theme, orientation=orientation)
     if html:
-        source_link(m.spec.get("repo"), project)    # a bad `repo:` stops here, before anything is written
+        try:
+            source_link(m.spec.get("repo"), project)    # a bad `repo:` stops here, before anything is written
+        except ValueError as e:
+            sys.exit(str(e))
     out = Path(out) if out else Path(spec_path).with_suffix(".svg")
     print(f"wrote {m.save(out)}")
     for wanted, suffix in [(png, ".png"), (pdf, ".pdf")]:
@@ -80,6 +83,10 @@ def write_html(m, out, project):
         return
     for name, rule in missing:
         print(f"  - station '{name}': no rule '{rule}' in {project}", file=sys.stderr)
+    for rule, src in sources.items():
+        if src.get("script_outside"):
+            print(f"  - rule '{rule}': its script {src['script_outside']} is outside {project}, so it was left off "
+                  f"the page", file=sys.stderr)
     named = {name for name, _ in missing}
     rest = [name for name in without if name not in named]
     if rest:
