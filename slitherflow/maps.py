@@ -78,7 +78,8 @@ class Map:
     def html(self, project, sources=None):
         """The map as a self-contained HTML page: hovering over a station shows its rule from the Snakemake
         project at `project` (a folder holding the Snakefile, or workflow/Snakefile). With `repo:` in the spec, each
-        file:line links to the code in the repository."""
+        file:line links to the code in the repository; a `repo:` that isn't a web address raises ValueError. Files
+        outside the project (a `script:` or a linked .smk) are left out without a word: see `rule_sources`."""
         return html_page(self, rule_sources(project) if sources is None else sources, self.title,
                          self.spec.get("theme", DEFAULT_THEME), source_link(self.spec.get("repo"), project))
 
@@ -88,7 +89,8 @@ class Map:
 
     def save(self, path, project=None, sources=None):
         """Write the map as .svg, .png, .pdf or .html (by the file's suffix). Returns the path. An .html page
-        needs `project`, the Snakemake project to take each station's rule code from."""
+        needs `project`, the Snakemake project to take each station's rule code from (see `html`, which can raise
+        ValueError)."""
         path = Path(path)
         suffix = path.suffix.lower()
         if suffix == ".html":

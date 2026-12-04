@@ -29,13 +29,16 @@ def rule_sources(project):
 
     "file" is relative to the project, "line" counts from 1, and "code" is the rule's block as written. "script" is
     (path, text, cut_short) for a rule whose `script:` names a file that exists in the project, else None; a rule
-    whose `script:` is outside the project has "script_outside": the path as written. A rule made with
+    whose `script:` is a file outside the project has "script_outside": the path as written. A rule made with
     `use rule a as b` also has "base": a, if a is a rule in the project. A rule defined more than once (say on both
     sides of an `if`) keeps its first definition. Rules that only exist in a module (`use rule * from m`) aren't
-    found."""
+    found, nor are rules in a file that links to one outside the project (see `files_outside`)."""
     project = Path(project).resolve()
     rules, bases = {}, {}
+    linked = set(files_outside(project))
     for path in snakemake_files(project):
+        if path in linked:
+            continue
         text = path.read_text(encoding="utf-8", errors="replace")
         lines = [line.rstrip("\r") for line in text.split("\n")]    # as tokenize counts lines (not at form feeds)
         ends = BlockEnds(text, lines)
@@ -62,11 +65,21 @@ def rule_sources(project):
             rules[name]["base"] = base
     for name in bases:                              # a script comes from the nearest rule up the chain that has one
         seen, r = {name}, name
-        while not rules[name]["script"] and rules[r].get("base") and rules[r]["base"] not in seen:
+        while not (rules[name]["script"] or rules[name].get("script_outside")) and rules[r].get("base") \
+                and rules[r]["base"] not in seen:
             r = rules[r]["base"]
             seen.add(r)
             rules[name]["script"] = rules[r]["script"]
+            if rules[r].get("script_outside"):
+                rules[name]["script_outside"] = rules[r]["script_outside"]
     return rules
+
+
+def files_outside(project):
+    """The project's Snakefiles and .smk files that are links to files outside it (as the files they link to).
+    `rule_sources` leaves their rules out, so a page sent to others holds only the pipeline's own files."""
+    project = Path(project).resolve()
+    return [path for path in snakemake_files(project) if not path.is_relative_to(project)]
 
 
 class BlockEnds:
@@ -128,9 +141,11 @@ def _script(code, folder, project):
     if not m or "{" in m.group(2):                 # a path built from wildcards or params can't be followed
         return None, None
     path = (folder / m.group(2)).resolve()
+    if not path.is_file():
+        return None, None
     if not path.is_relative_to(project):
         return None, m.group(2)
-    if not path.is_file() or path.stat().st_size > MAX_SCRIPT_BYTES:
+    if path.stat().st_size > MAX_SCRIPT_BYTES:
         return None, None
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     return (path.relative_to(project).as_posix(), "\n".join(lines[:MAX_SCRIPT_LINES]),

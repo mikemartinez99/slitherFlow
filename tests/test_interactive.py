@@ -9,7 +9,7 @@ import yaml
 
 import slitherflow
 from slitherflow.cli import main
-from slitherflow.interactive import highlight, rule_sources
+from slitherflow.interactive import files_outside, highlight, rule_sources, source_link
 
 SNAKEFILE = '''\
 include: "rules/align.smk"
@@ -285,18 +285,99 @@ def test_a_long_script_is_cut_short(project):
 
 
 def test_a_script_outside_the_project_is_left_out(project, tmp_path_factory, capsys):
-    outside = tmp_path_factory.mktemp("elsewhere")
-    (outside / "o.py").write_text("print('private')\n", encoding="utf-8")
-    rel = os.path.relpath(outside / "o.py", project / "rules")
-    (project / "rules" / "align.smk").write_text(ALIGN.replace("../scripts/align.py", rel), encoding="utf-8")
+    rel = outside_script(project, tmp_path_factory)
     align = rule_sources(project)["align"]
     assert align["script"] is None and align["script_outside"] == rel
     assert "private" not in slitherflow.draw(SPEC).html(project)
+    assert "private" not in render_html(project)
+    assert f"station 'Alignment': rule 'align' runs {rel}, which points outside" in capsys.readouterr().err
+
+
+def outside_script(project, tmp_path_factory, create=True):
+    """Point rule align's script at a file outside the project; returns the path as written in the rule."""
+    outside = tmp_path_factory.mktemp("elsewhere")
+    if create:
+        (outside / "o.py").write_text("print('private')\n", encoding="utf-8")
+    rel = os.path.relpath(outside / "o.py", project / "rules")
+    (project / "rules" / "align.smk").write_text(ALIGN.replace("../scripts/align.py", rel), encoding="utf-8")
+    return rel
+
+
+def render_html(project, spec=SPEC):
     spec_path = project / "toy.yaml"
-    spec_path.write_text(yaml.safe_dump(SPEC), encoding="utf-8")
+    spec_path.write_text(yaml.safe_dump(spec), encoding="utf-8")
     main(["render", str(spec_path), "--html", "--project", str(project)])
-    assert f"rule 'align': its script {rel} is outside" in capsys.readouterr().err
-    assert "private" not in (project / "toy.html").read_text(encoding="utf-8")
+    return (project / "toy.html").read_text(encoding="utf-8")
+
+
+def test_a_missing_script_outside_the_project_is_not_reported(project, tmp_path_factory, capsys):
+    outside_script(project, tmp_path_factory, create=False)
+    assert "script_outside" not in rule_sources(project)["align"]
+    render_html(project)
+    assert "points outside" not in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink") or os.name == "nt", reason="needs symlinks")
+def test_a_script_that_links_outside_the_project_is_left_out(project, tmp_path_factory, capsys):
+    outside = tmp_path_factory.mktemp("elsewhere") / "shared.py"
+    outside.write_text("print('private')\n", encoding="utf-8")
+    (project / "scripts" / "align.py").unlink()
+    (project / "scripts" / "align.py").symlink_to(outside)
+    assert rule_sources(project)["align"]["script_outside"] == "../scripts/align.py"
+    assert "private" not in render_html(project)
+    assert "runs ../scripts/align.py, which points outside" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink") or os.name == "nt", reason="needs symlinks")
+def test_a_smk_that_links_outside_the_project_is_left_out(project, tmp_path_factory, capsys):
+    outside = tmp_path_factory.mktemp("elsewhere") / "shared.smk"
+    outside.write_text('rule secret:\n    shell: "echo private"\n', encoding="utf-8")
+    (project / "rules" / "shared.smk").symlink_to(outside)
+    assert files_outside(project) == [outside.resolve()]
+    assert "secret" not in rule_sources(project)
+    spec = yaml.safe_load(yaml.safe_dump(SPEC))
+    spec["trunk"]["stations"][0]["rule"] = "secret"
+    page = render_html(project, spec)
+    assert "private" not in page and str(outside.parent) not in page
+    assert f"links to {outside.resolve()}, outside it" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink") or os.name == "nt", reason="needs symlinks")
+def test_a_snakefile_that_links_outside_is_reported_even_with_no_rules_left(project, tmp_path_factory, capsys):
+    outside = tmp_path_factory.mktemp("elsewhere") / "Snakefile"
+    outside.write_text('rule secret:\n    shell: "echo private"\n', encoding="utf-8")
+    (project / "rules" / "align.smk").unlink()
+    (project / "Snakefile").unlink()
+    (project / "Snakefile").symlink_to(outside)
+    assert rule_sources(project) == {}
+    assert "private" not in render_html(project)
+    assert f"links to {outside.resolve()}, outside it" in capsys.readouterr().err
+
+
+def test_an_outside_script_is_reported_for_the_station_whose_rule_uses_it(project, tmp_path_factory, capsys):
+    rel = outside_script(project, tmp_path_factory)
+    (project / "Snakefile").write_text(SNAKEFILE + "\nuse rule align as align2 with:\n    output: \"x\"\n",
+                                       encoding="utf-8")
+    assert rule_sources(project)["align2"]["script_outside"] == rel
+    spec = yaml.safe_load(yaml.safe_dump(SPEC))
+    spec["trunk"]["stations"][1]["rule"] = "align2"        # only align2 is on the map, not align
+    assert "private" not in render_html(project, spec)
+    err = capsys.readouterr().err
+    assert f"station 'Alignment': rule 'align2' runs {rel}" in err and "rule 'align' " not in err
+
+
+def test_an_outside_script_of_a_rule_not_on_the_map_is_not_reported(project, tmp_path_factory, capsys):
+    outside_script(project, tmp_path_factory)
+    spec = yaml.safe_load(yaml.safe_dump(SPEC))
+    del spec["trunk"]["stations"][1]                       # no station shows rule align
+    render_html(project, spec)
+    assert "points outside" not in capsys.readouterr().err
+
+
+def test_links_are_never_made_for_files_outside_the_project(project):
+    link = source_link("https://github.com/me/pipe", project)
+    assert link("rules/align.smk", 3).endswith("/rules/align.smk#L3")
+    assert link("../elsewhere/x.py") is None and link(str(project.parent / "x.py")) is None
 
 
 def test_nothing_from_the_spec_or_the_code_can_break_out_of_the_page(project):
@@ -453,6 +534,14 @@ def test_repo_links_go_to_the_pushed_commit_and_allow_for_a_project_in_a_subfold
 def test_a_repo_that_is_not_a_web_address_is_refused(project, repo):
     with pytest.raises(ValueError, match="repo"):
         slitherflow.draw(with_repo(repo)).html(project)
+
+
+def test_a_bad_ref_stops_the_command_with_its_message(project):
+    spec_path = project / "toy.yaml"
+    spec_path.write_text(yaml.safe_dump(with_repo({"url": "https://github.com/me/pipe", "ref": ""})),
+                         encoding="utf-8")
+    with pytest.raises(SystemExit, match="repo's ref must be"):
+        main(["render", str(spec_path), "--html", "--project", str(project)])
 
 
 def test_repo_leaves_the_svg_unchanged():

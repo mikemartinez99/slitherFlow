@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import __version__
 from .draft import spec_from_rulegraph
-from .interactive import rule_sources, source_link
+from .interactive import files_outside, match_rules, rule_sources, source_link
 from .maps import RsvgMissing, draw
 from .preview import serve
 from .rulegraph import rulegraph_from_project
@@ -77,16 +77,20 @@ def write_html(m, out, project):
     with_code, without, missing = m.rules(project, sources)
     print(f"wrote {m.save(out, project=project, sources=sources)} (rule code for {len(with_code)} of "
           f"{len(with_code) + len(without)} stations)")
+    for path in files_outside(project):
+        print(f"  - a file in {project} links to {path}, outside it, so its rules were left off the page",
+              file=sys.stderr)
     if not sources:
         print(f"  no Snakefile or .smk file with rules found in {project}: pass the pipeline's folder with "
               f"--project", file=sys.stderr)
         return
     for name, rule in missing:
         print(f"  - station '{name}': no rule '{rule}' in {project}", file=sys.stderr)
-    for rule, src in sources.items():
-        if src.get("script_outside"):
-            print(f"  - rule '{rule}': its script {src['script_outside']} is outside {project}, so it was left off "
-                  f"the page", file=sys.stderr)
+    found, _ = match_rules(m.canvas.hotspots, sources)
+    for name, rule in found.values():
+        if rule and sources[rule].get("script_outside"):
+            print(f"  - station '{name}': rule '{rule}' runs {sources[rule]['script_outside']}, which points "
+                  f"outside {project}, so the script was left off the page", file=sys.stderr)
     named = {name for name, _ in missing}
     rest = [name for name in without if name not in named]
     if rest:
