@@ -3,84 +3,66 @@
 **Subway maps for Snakemake pipelines.**
 
 ![Version 1.3](https://img.shields.io/badge/version-1.3-009E73)
-[![Pixi](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/prefix-dev/pixi/main/assets/badge/v0.json)](https://pixi.sh)
+![Actively developing](https://img.shields.io/badge/Actively%20developing-009E73)
 [![tests](https://github.com/mikemartinez99/slitherFlow/actions/workflows/tests.yml/badge.svg)](https://github.com/mikemartinez99/slitherFlow/actions/workflows/tests.yml)
 [![docs](https://img.shields.io/badge/docs-online-0072B2)](https://mikemartinez99.github.io/slitherFlow/)
+[![Pixi](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/prefix-dev/pixi/main/assets/badge/v0.json)](https://pixi.sh)
 [![License: MIT](https://img.shields.io/github/license/mikemartinez99/slitherFlow)](LICENSE)
 
-slitherFlow turns a Snakemake pipeline into a subway-map figure, in the style of the nf-core pipeline diagrams. It reads your pipeline's rule graph, writes a first draft of the map as a YAML file, and draws it as an SVG (plus PNG or PDF if you want them). You then edit the YAML until the map is to your liking. Add `--html` to also get an [interactive version of the map](https://mikemartinez99.github.io/slitherFlow/guide/interactive/): click any station to see the actual Snakemake rule behind it.
+slitherFlow turns a Snakemake pipeline into a subway-map figure, like the nf-core pipeline diagrams. It drafts the map from your pipeline's rule graph as a YAML file you can edit, and draws it as SVG, PNG or PDF, or as an interactive page where clicking a station shows the Snakemake rule behind it.
 
-<table>
-  <tr>
-    <td width="65%" valign="middle">
-      <a href="examples/mirnaseq/mirnaseq.png"><img src="examples/mirnaseq/mirnaseq.png" alt="Subway map of the GDSC miRNA-seq pipeline: isomiR, alignment, QC, UMI and spike-in lines run from the input FASTQ to a MultiQC report"/></a>
-      <p align="center"><sub><i>The <a href="https://github.com/Dartmouth-Data-Analytics-Core/GDSC-miRNAseq-analysis-pipeline">GDSC miRNA-seq pipeline</a>, drawn with slitherFlow. Click to enlarge.</i></sub></p>
-    </td>
-    <td valign="middle">
-      <h3>What slitherFlow does</h3>
-      <p><b>Drafts the map for you</b><br/>from your pipeline's rule graph, with no setup.</p>
-      <p><b>Shows every optional step</b><br/>with <code>--scan</code> or whatever your pipeline config passes</p>
-      <p><b>Keeps maps as plain YAML</b><br/>so the map is fully flexible and customizable</p>
-      <p><b>Writes SVG, PNG, and PDF</b><br/>with fully editable vector text</p>
-      <p><b>Shows the code behind each step</b><br/>on an interactive page: point at a station to see its rule</p>
-    </td>
-  </tr>
-</table>
+**[Installation](#installation)** · **[Quick start](#quick-start)** · **[Documentation](https://mikemartinez99.github.io/slitherFlow/)** · **[Citing](#citing-slitherflow)** · **[Contributors](#contributors)**
 
-## Documentation
+[![Subway map of the GDSC miRNA-seq pipeline: isomiR, alignment, QC, UMI and spike-in lines run from the input FASTQ to a MultiQC report](examples/mirnaseq/mirnaseq.png)](examples/mirnaseq/mirnaseq.png)
+<p align="center"><sub><i>The <a href="https://github.com/Dartmouth-Data-Analytics-Core/GDSC-miRNAseq-analysis-pipeline">GDSC miRNA-seq pipeline</a>, drawn with slitherFlow. Click to enlarge.</i></sub></p>
 
-**[View the docs](https://mikemartinez99.github.io/slitherFlow/) for detailed usage information.**
-
-- [Installation](https://mikemartinez99.github.io/slitherFlow/installation/)
-- [Quick start](https://mikemartinez99.github.io/slitherFlow/quickstart/)
-- [Drafting the map](https://mikemartinez99.github.io/slitherFlow/guide/drafting/) and [editing it](https://mikemartinez99.github.io/slitherFlow/guide/editing/)
-- [Output formats](https://mikemartinez99.github.io/slitherFlow/guide/output/) and the [interactive page](https://mikemartinez99.github.io/slitherFlow/guide/interactive/)
-- [Commands](https://mikemartinez99.github.io/slitherFlow/reference/cli/) and [spec reference](https://mikemartinez99.github.io/slitherFlow/reference/spec/)
-- [Examples](https://mikemartinez99.github.io/slitherFlow/examples/)
+- **Drafts the map for you** from your pipeline's rule graph, with no setup
+- **Shows every optional step** with `--scan`, whatever your config switches on
+- **Keeps the map as plain YAML**, with a live preview in your browser while you edit
+- **Draws SVG, PNG and PDF**, light or dark, across the page or down it
+- **Shows the code behind each step** on an [interactive page](https://mikemartinez99.github.io/slitherFlow/guide/interactive/)
 
 ## Installation
 
-Install slitherFlow with [pixi](https://pixi.sh) (a package manager for conda environments). You don't need to clone this repository:
+With [pixi](https://pixi.sh) (recommended). This brings Snakemake and everything else slitherFlow needs, and you don't need to clone this repository:
 
 ```shell
 pixi global install -c conda-forge -c bioconda --git https://github.com/mikemartinez99/slitherFlow.git --expose slitherflow
 ```
 
-This installs slitherFlow into its own environment, together with Python, PyYAML, Snakemake and rsvg-convert, and puts the `slitherflow` command on your `PATH`.
-
-Without pixi, install it with pip. You'll then also want **Snakemake** on your `PATH` (unless you use `--scan` or a saved rule graph), and **rsvg-convert** for PNG and PDF output (`brew install librsvg` or `apt install librsvg2-bin`):
+<details>
+<summary>Without pixi, using pip</summary>
 
 ```shell
 pip install git+https://github.com/mikemartinez99/slitherFlow.git
 ```
 
-See [Installation](https://mikemartinez99.github.io/slitherFlow/installation/) for more, including how to set up a clone for development.
+You'll also want **Snakemake** on your `PATH` (unless you use `--scan` or a saved rule graph), and **rsvg-convert** for PNG and PDF output (`brew install librsvg` or `apt install librsvg2-bin`).
+
+</details>
+
+See [Installation](https://mikemartinez99.github.io/slitherFlow/installation/) in the docs for more.
 
 ## Quick start
 
-Point slitherFlow at the folder you normally run Snakemake from:
+Run these from anywhere, pointing at the folder you normally run Snakemake from:
 
 ```shell
-slitherflow auto /path/to/my-pipeline --png
+slitherflow auto /path/to/my-pipeline --png        # draft the map: my-pipeline_subway.yaml, .svg and .png
+slitherflow preview my-pipeline_subway.yaml        # edit the YAML with a live view in your browser
+slitherflow render my-pipeline_subway.yaml --png   # draw the final map
 ```
 
-This writes a draft map, `my-pipeline_subway.yaml`, and draws it as `my-pipeline_subway.svg` and `.png`. Edit the YAML to rename steps, add tools and output files, and connect lines, then re-draw it:
+Useful options: `--scan` to put every optional step on the map, `--html` for the interactive page, `--theme dark` or `--theme auto` for dark mode, and `--portrait` for a map that runs down the page. The [quick start](https://mikemartinez99.github.io/slitherFlow/quickstart/) and [docs](https://mikemartinez99.github.io/slitherFlow/) cover the rest.
 
-```shell
-slitherflow render my-pipeline_subway.yaml --png --pdf
-```
-
-Or open a live preview that redraws the map in your browser every time you save the YAML:
-
-```shell
-slitherflow preview my-pipeline_subway.yaml
-```
-
-Add `--theme dark` for a dark map, or `--theme auto` for an SVG that follows the viewer's light/dark setting. Add `--portrait` for a map that runs down the page. Add `--scan` to read the Snakefiles directly, so every optional step is on the map whatever your config. See the [quick start](https://mikemartinez99.github.io/slitherFlow/quickstart/) for more.
+<details>
+<summary>What editing the draft looks like</summary>
 
 | Draft, straight from `auto` | After editing |
 |---|---|
 | ![CUT&RUN draft](examples/cutrun/cutrun_draft.png) | ![CUT&RUN finished](examples/cutrun/cutrun.png) |
+
+</details>
 
 ## Contributing
 
@@ -94,19 +76,32 @@ See [Development](https://mikemartinez99.github.io/slitherFlow/development/) for
 
 ## Citing slitherFlow
 
-If you use slitherFlow in your work, please cite it:
-
 > Martinez, M. (2026). *slitherFlow: subway maps for Snakemake pipelines* (Version 1.3.0) [Computer software]. https://github.com/mikemartinez99/slitherFlow
 
-## Acknowledgements
+The **Cite this repository** button in the sidebar gives the same reference as BibTeX and other formats.
 
-slitherFlow was inspired by [nf-metro](https://github.com/pinin4fjords/nf-metro), which draws metro-map diagrams for Nextflow and nf-core pipelines. slitherFlow brings the same kind of figure to Snakemake.
+## Contributors
 
-## Thank you to our contributors
+Thank you to everyone who has added to slitherFlow:
 
-- [Bryn Pickering](https://github.com/brynpickering), for pixi packaging and cross-platform CI ([#2](https://github.com/mikemartinez99/slitherFlow/pull/2))
-- [Yassine Abdelouadoud](https://github.com/YassineAbdelouadoud), for handling rule-graph loops ([#10](https://github.com/mikemartinez99/slitherFlow/pull/10)) and following `rules.<name>.input` in `--scan` ([#11](https://github.com/mikemartinez99/slitherFlow/pull/11))
-- [Tom Willis](https://github.com/twillis209), for portrait maps that run down the page ([#15](https://github.com/mikemartinez99/slitherFlow/pull/15)) and the interactive `--html` page ([#16](https://github.com/mikemartinez99/slitherFlow/pull/16))
+<table>
+  <tr>
+    <td align="center" valign="top" width="200">
+      <a href="https://github.com/brynpickering"><img src="https://github.com/brynpickering.png?size=160" width="80" alt="Bryn Pickering"/><br/><b>Bryn Pickering</b></a><br/>
+      <sub>pixi packaging and cross-platform CI (<a href="https://github.com/mikemartinez99/slitherFlow/pull/2">#2</a>)</sub>
+    </td>
+    <td align="center" valign="top" width="200">
+      <a href="https://github.com/YassineAbdelouadoud"><img src="https://github.com/YassineAbdelouadoud.png?size=160" width="80" alt="Yassine Abdelouadoud"/><br/><b>Yassine Abdelouadoud</b></a><br/>
+      <sub>rule graph loops (<a href="https://github.com/mikemartinez99/slitherFlow/pull/10">#10</a>) and improvements to <code>--scan</code> (<a href="https://github.com/mikemartinez99/slitherFlow/pull/11">#11</a>)</sub>
+    </td>
+    <td align="center" valign="top" width="200">
+      <a href="https://github.com/twillis209"><img src="https://github.com/twillis209.png?size=160" width="80" alt="Tom Willis"/><br/><b>Tom Willis</b></a><br/>
+      <sub>portrait maps (<a href="https://github.com/mikemartinez99/slitherFlow/pull/15">#15</a>) and interactive <code>--html</code> page (<a href="https://github.com/mikemartinez99/slitherFlow/pull/16">#16</a>)</sub>
+    </td>
+  </tr>
+</table>
+
+slitherFlow was inspired by [nf-metro](https://github.com/pinin4fjords/nf-metro), which draws metro-map diagrams for Nextflow and nf-core pipelines.
 
 ## A note on AI
 
@@ -114,4 +109,4 @@ AI tools were used to help structure and write the code in this repository. All 
 
 ## License
 
-MIT. See [LICENSE](LICENSE)
+MIT. See [LICENSE](LICENSE).
