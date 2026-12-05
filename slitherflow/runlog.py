@@ -1,0 +1,189 @@
+"""Read a Snakemake log, a bit at a time, into events: the first piece of the live run map.
+
+    r = LogReader()
+    events = r.feed(chunk_of_bytes)     # call as the log grows
+    events += r.finish()                # when it has stopped
+
+Events are dicts with a "t" key: stats, time, start, done, step, error, retry, slurm, submitted, end (see the methods
+below for their fields; a stopped run's end has "stopped": True). The wording is Snakemake 9's, plus the SLURM executor plugin's two lines; Snakemake 8's
+`Finished job N.` is understood too.
+
+A controller's console shows every message twice, once as is and once as `INFO:snakemake.logging:<message>` (the
+snakemake logger's own handler, then the root logger's). The prefixed copy is dropped; see LogReader._copy.
+"""
+import codecs
+import re
+from collections import deque
+from datetime import datetime
+
+PREFIXED = re.compile(r"^(?:DEBUG|INFO|WARNING|ERROR|CRITICAL):snakemake\.logging:")
+TIME = re.compile(r"^\[(\w{3} \w{3} +\d+ \d\d:\d\d:\d\d \d{4})\]$")
+STATS_ROW = re.compile(r"^(\S+)\s+(\d+)$")
+RULE_BLOCK = re.compile(r"^(?:local)?(?:rule|checkpoint) (\S+):$")
+ERROR_BLOCK = re.compile(r"^Error in (rule|group) (\S+):$")
+FINISHED = re.compile(r"^Finished job(?:id:)? (\d+)(?: \(Rule: (.+)\)|\.)")
+RETRY = re.compile(r"^Trying to restart job (\S+?)\.")
+SLURM_RUN_ID = re.compile(r"^SLURM run ID: (\S+)")
+STEPS = re.compile(r"^\d+ of \d+ steps \(")           # one per job that finished, a group's after all its jobs
+SUBMITTED = re.compile(r"^Job (\S+) has been submitted with SLURM jobid (\S+)(?: \(log: (.+?)\)\.?$)?")
+FIELD = re.compile(r"^    (\w+): ?(.*)$")                # a block's own fields, not the ones nested deeper
+STOPPED = ("Terminating processes on user request",     # Ctrl-C or a kill: the run was stopped
+           "Cancelling snakemake on user request")
+HELD = 2000                                              # most lines held after a prefixed one
+REMEMBERED = 5000                                        # plain lines kept to recognise a prefixed copy by
+
+
+class LogReader:
+    def __init__(self):
+        self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode
+        self.rest = ""                  # a last line that has not ended yet
+        self.out = []
+        self.block = None               # ("start" | "error", rule or group name, {field: value})
+        self.stats = None               # the counts of a Job stats table being read
+        self.errors = 0
+        self.ended = False
+        self.votes = {"plain": 0, "prefixed": 0}    # how often a message's plain / prefixed copy has come first
+        self.recent = deque(maxlen=REMEMBERED)  # plain lines whose prefixed copy has not come yet
+        self.replay = None              # [lines still to be skipped as the copy of a plain message]
+        self.held = None                # (P, lines): a prefixed message P and the lines after it, not yet understood
+
+    def feed(self, data):
+        """Events from more bytes of the log; a partial last line (or UTF-8 character) waits for the next call."""
+        *lines, self.rest = (self.rest + self.decode(data)).split("\n")
+        return self._take([line.rstrip("\r") for line in lines])
+
+    def finish(self):
+        """Events from whatever is left: the unfinished last line and an open block."""
+        lines = [self.rest.rstrip("\r")] if self.rest else []
+        self.rest = ""
+        out = self._take(lines)
+        if self.held:
+            held, self.held = self.held, None
+            self._release(*held)
+        self._close_block()
+        out += self.out
+        self.out = []
+        return out
+
+    def _take(self, lines):
+        for line in lines:
+            self._copy(line)
+        out, self.out = self.out, []
+        return out
+
+    def _copy(self, line):
+        """Drop the prefixed copy of each message, pass the rest on, deciding message by message. A prefixed line P
+        starts a copy; the plain message is either just before it or just after it, and either may be missing
+        (a banner or a Python warning has no prefixed copy; "Workflow has started!" has no plain one).
+        - P equals a line in `recent`, the plain lines since the last copy: the plain message came first, and the
+          copy is the lines after that one, again.
+        - Otherwise the prefixed copy may have come first: hold the lines after it until one equals P (the plain
+          message begins; the held lines were the copy's other lines, dropped). If another prefixed line comes
+          first (or too many lines pass), P had no plain twin: release the held lines as ordinary lines.
+        When P is in `recent` in a log that has so far been prefixed-first, the votes decide, so a repeated first
+        line (the same timestamp twice) does not start a bogus replay."""
+        if self.replay is not None:
+            if self.replay and line == self.replay[0]:
+                self.replay.pop(0)
+                if not self.replay:
+                    self.replay = None
+                    self.votes["plain"] += 1
+                return
+            self.replay = None                          # not a copy after all: carry on with it as a plain line
+        if self.held is not None:
+            first, lines = self.held
+            if line == first:
+                self.held = None
+                self.votes["prefixed"] += 1
+            elif PREFIXED.match(line) or len(lines) >= HELD:
+                self.held = None
+                self._release(first, lines)
+            else:
+                lines.append(line)
+                return
+        if m := PREFIXED.match(line):
+            first = line[m.end():]
+            lines = list(self.recent)
+            self.recent.clear()
+            if first in lines and self.votes["plain"] >= self.votes["prefixed"]:
+                self.replay = lines[max(i for i, l in enumerate(lines) if l == first) + 1:] or None
+                self.votes["plain"] += self.replay is None
+            else:
+                self.held = (first, [])
+            return
+        self._plain(line)
+
+    def _release(self, first, lines):
+        """A prefixed message turned out to have no plain twin: read it, its own first line too."""
+        self._plain(first)
+        for line in lines:
+            self._plain(line)
+
+    def _plain(self, line):
+        self.recent.append(line)
+        self._line(line)
+
+    def _line(self, line):
+        if self.stats is not None:
+            if m := STATS_ROW.match(line):
+                if m.group(1) != "total":
+                    self.stats[m.group(1)] = int(m.group(2))
+                else:
+                    self.out.append({"t": "stats", "counts": self.stats})
+                    self.stats = None
+                return
+            if re.match(r"^(job\s+count|[- ]+)$", line):
+                return
+            self.stats = None
+        if self.block and (line.startswith((" ", "\t"))):
+            if (m := FIELD.match(line)) and m.group(1) not in self.block[2]:
+                self.block[2][m.group(1)] = m.group(2).strip()
+            return
+        self._close_block()
+        if line == "Job stats:":
+            self.stats = {}
+        elif m := TIME.match(line):
+            try:
+                self.out.append({"t": "time", "at": datetime.strptime(m.group(1), "%a %b %d %H:%M:%S %Y")})
+            except ValueError:
+                pass
+        elif m := RULE_BLOCK.match(line):
+            self.block = ("start", m.group(1), {})
+        elif m := ERROR_BLOCK.match(line):
+            self.block = ("error", m.group(2), {}) if m.group(1) == "rule" else ("group", m.group(2), {})
+        elif m := FINISHED.match(line):
+            self.out.append({"t": "done", "job": m.group(1), "rule": m.group(2)})
+        elif STEPS.match(line):
+            self.out.append({"t": "step"})
+        elif m := RETRY.match(line):
+            self.out.append({"t": "retry", "job": m.group(1)})
+        elif m := SLURM_RUN_ID.match(line):
+            self.out.append({"t": "slurm", "run_id": m.group(1)})
+        elif m := SUBMITTED.match(line):
+            self.out.append({"t": "submitted", "job": m.group(1), "external": m.group(2), "log": m.group(3)})
+        elif line.startswith(("Complete log", "Nothing to be done")):
+            self._end(True)
+        elif line.startswith(STOPPED):
+            self._end(False, stopped=True)
+        elif line.startswith("Exiting because a job execution failed"):
+            self._end(False)
+        elif line.startswith("Shutting down, this might take some time.") and self.errors:
+            self._end(False)
+
+    def _end(self, ok, stopped=False):
+        if not self.ended:                 # a failed or stopped run still prints "Complete log(s)" at the very end
+            self.ended = True
+            self.out.append({"t": "end", "ok": ok, **({"stopped": True} if stopped else {})})
+
+    def _close_block(self):
+        if not self.block:
+            return
+        kind, name, fields = self.block
+        self.block = None
+        if kind == "start":
+            if "jobid" in fields:
+                self.out.append({"t": "start", "job": fields["jobid"], "rule": name})
+        else:
+            self.errors += 1
+            self.out.append({"t": "error", "job": fields.get("jobid"),
+                             "rule": name if kind == "error" else None, "group": name if kind == "group" else None})

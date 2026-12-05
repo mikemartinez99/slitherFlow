@@ -5,13 +5,17 @@
     slitherflow render  SPEC.yaml   [-o map.svg] [--palette NAME] [--theme T] [--portrait] [--png] [--pdf] [--strict]
                                     [--html [--project DIR]]
     slitherflow preview SPEC.yaml   [--palette NAME] [--theme T] [--portrait] [--port N] [--no-browser]
+    slitherflow live    SPEC.yaml   [--project DIR] --log LOG [--scheduler auto|slurm|none]
+                                    [--queue-interval SECONDS]
+                                    [--palette NAME] [--theme T] [--portrait] [--port N] [--no-browser]
 
 By default `auto` and `draft` run `snakemake --rulegraph --nolock` inside PROJECT_DIR, which shows the rules your
 current config uses; anything after `--` is passed to Snakemake (e.g. `-- --configfile config/test.yaml`).
 With --scan they read every Snakefile and .smk file instead, so optional rules show up whatever the config,
 and Snakemake isn't needed. Add --compare to also run `snakemake --rulegraph` and dash the rules your current
 config doesn't use. `preview` opens a live view of a map in your browser that redraws every time you save the
-spec. --html also writes a page where hovering over a station shows its Snakemake rule. Needs Python 3 + PyYAML;
+spec. --html also writes a page where hovering over a station shows its Snakemake rule. `live` follows a running
+pipeline on the map in your browser, from its Snakemake log. Needs Python 3 + PyYAML;
 --png/--pdf need rsvg-convert.
 """
 import argparse
@@ -20,6 +24,7 @@ from pathlib import Path
 
 from . import __version__
 from .draft import spec_from_rulegraph
+from .livemap import serve_live
 from .interactive import files_outside, match_rules, rule_sources, source_link
 from .maps import RsvgMissing, draw
 from .preview import serve
@@ -177,7 +182,32 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=8000, help="port on localhost (default: 8000, or a free one)")
     p.add_argument("--no-browser", action="store_true", help="don't open a browser; just print the address")
 
+    p = sub.add_parser("live", help="follow a Snakemake run on the map, in your browser")
+    p.add_argument("spec", help="YAML spec")
+    p.add_argument("--project", metavar="DIR",
+                   help="the Snakemake project to take rule code from (default: the spec's folder)")
+    p.add_argument("--log", metavar="LOG",
+                   help="the run's log: a file, 'latest' (the newest in PROJECT/.snakemake/log), or "
+                        "ssh://[user@]host[:port]/path to a log file or pipeline folder on another computer")
+    p.add_argument("--scheduler", choices=["auto", "slurm", "none"], default="auto",
+                   help="auto, slurm or none: slurm tells queued jobs from running ones with squeue; auto uses it "
+                        "if the log is from a SLURM run (default: auto)")
+    p.add_argument("--queue-interval", type=int, default=20, metavar="SECONDS",
+                   help="seconds between squeue calls; values below 15 are raised to 15 (default: 20)")
+    palette_opt(p)
+    theme_opt(p)
+    orientation_opt(p)
+    p.add_argument("--port", type=int, default=8000, help="port on localhost (default: 8000, or a free one)")
+    p.add_argument("--no-browser", action="store_true", help="don't open a browser; just print the address")
+
     a = ap.parse_args(argv)
+    if a.cmd == "live":
+        if not a.log:
+            sys.exit("give --log (a log file, 'latest', or ssh://host/path)")
+        serve_live(spec=a.spec, project=a.project, log=a.log, scheduler=a.scheduler,
+                   queue_interval=a.queue_interval, palette=a.palette, theme=a.theme,
+                   orientation=a.orientation, port=a.port, open_browser=not a.no_browser)
+        return
     if a.cmd == "render":
         if a.project and not (a.html or (a.output or "").lower().endswith(".html")):
             sys.exit("--project only works with --html")

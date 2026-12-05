@@ -82,6 +82,7 @@ No pixi? See [Installation](installation.md) for installing with pip.
 - **[Editing the map](guide/editing.md)**: rename steps, add tools and outputs, connect lines, change colours.
 - **[Output formats](guide/output.md)**: PNG and PDF, dark mode, portrait maps, maps in a README.
 - **[Interactive page](guide/interactive.md)**: a page where pointing at a station shows its Snakemake rule.
+- **[Follow a run live](guide/live.md)**: watch a running Snakemake pipeline, on this computer or a cluster, on its map.
 - **[Reference](reference/cli.md)**: every command, option and YAML key.
 
 </div>

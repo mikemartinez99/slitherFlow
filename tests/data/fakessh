@@ -1,0 +1,13 @@
+#!/bin/bash
+# Stand-in for ssh in tests: log argv to $FAKESSH_LOG, skip the options and the host, run the command here.
+echo "$*" >> "${FAKESSH_LOG:-/dev/null}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -O|-G) exit 0 ;;
+    -o|-p|-l|-i) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+shift   # the host
+exec bash -c "$*"

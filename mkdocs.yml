@@ -66,6 +66,7 @@ nav:
       - Layout: guide/layout.md
       - Output formats: guide/output.md
       - Interactive page: guide/interactive.md
+      - Follow a run live: guide/live.md
       - Python and notebooks: guide/python.md
   - Reference:
       - Commands: reference/cli.md

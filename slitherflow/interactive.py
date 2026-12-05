@@ -219,25 +219,38 @@ def match_rules(hotspots, sources):
     return found, missing
 
 
-def html_page(m, sources, title="slitherFlow map", theme=None, link=None):
+def html_page(m, sources, title="slitherFlow map", theme=None, link=None, every_station=False):
     """The interactive page for a drawn map (a slitherflow.Map) and the rule code from `rule_sources`. With theme
     "light" or "dark" the page matches the map; otherwise it follows the viewer's setting, as an `auto` map does.
-    `link` (from `source_link`) turns each file:line into a link to the repository."""
+    `link` (from `source_link`) turns each file:line into a link to the repository. With `every_station` (for the
+    live map), a station with no code also gets a hover area, for its `rule:` or else its name, and a panel holding
+    only the rule's name."""
     found, _ = match_rules(m.canvas.hotspots, sources)
     panels, ids = [], {}
-    for name, rule in found.values():
+
+    def rule_of(key, wanted, name):
+        rule = found[key][1]
+        if rule or not every_station:
+            return rule
+        return str(wanted) if wanted is not None else str(name)
+
+    for box, key, name, wanted in m.canvas.hotspots:
+        rule = rule_of(key, wanted, name)
         if rule and rule not in ids:
             ids[rule] = f"sf-rule-{len(ids)}"
-            panels.append(f'<div hidden id="{ids[rule]}">{_panel(rule, sources, link)}</div>')
+            inner = _panel(rule, sources, link) if rule in sources else \
+                f'<div class="sf-head"><span>rule {escape(rule)}</span></div>'
+            panels.append(f'<div hidden id="{ids[rule]}">{inner}</div>')
     groups = {}
-    for box, key, name, _ in m.canvas.hotspots:
-        rule = found[key][1]
+    for box, key, name, wanted in m.canvas.hotspots:
+        rule = rule_of(key, wanted, name)
         if rule:
             groups.setdefault(key, (name, ids[rule], rule, []))[3].append(
                 tuple(v + d for v, d in zip(box, (-HOTSPOT_PAD, -HOTSPOT_PAD, HOTSPOT_PAD, HOTSPOT_PAD))))
     hot = ['<g id="sf-hotspots">'] + [
         f'<g class="sf-hot" data-panel="{pid}" data-rule="{escape(rule)}" tabindex="0" role="button" '
-        f'aria-label="{escape(str(name))}: show its rule">{_glow(boxes)}{"".join(_rect(b) for b in boxes)}</g>'
+        f'aria-label="{escape(str(name))}: show its {"rule" if rule in sources else "jobs"}">'
+        f'{_glow(boxes)}{"".join(_rect(b) for b in boxes)}</g>'
         for name, pid, rule, boxes in groups.values()] + ["</g>"]
     head, _, _ = m.svg.rpartition("</svg>")
     fill = {"TITLE": escape(str(title)), "SVG": head + "\n".join(hot) + "\n</svg>", "PANELS": "\n".join(panels),

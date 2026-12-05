@@ -1,0 +1,240 @@
+"""Where the log bytes come from: a file here, or a file on another computer followed over ssh.
+
+Both kinds give read() (the bytes that arrived since the last call, never blocking) and run(cmd) (a shell
+command, run where the log is, for squeue)."""
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+SSH = os.environ.get("SLITHERFLOW_SSH", "ssh").split()      # for testing without a cluster
+TIMEOUT = 30
+
+
+def _decode(out):
+    return out.decode("utf-8", errors="replace")
+
+
+def _remote(path):
+    """A path for the remote shell: quoted, but with a leading ~/ left for it to expand."""
+    return "~/" + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
+
+
+def _private_dir():
+    """A private (0700) folder with a short path: ssh refuses a ControlPath of 104 bytes or more, and the
+    default temp folder on a Mac is already about 70."""
+    try:
+        return tempfile.mkdtemp(prefix="sf-", dir="/tmp")
+    except OSError:
+        return tempfile.mkdtemp(prefix="sf-")
+
+
+class LocalLog:
+    """A log file on this computer."""
+    status = None
+
+    def __init__(self, path):
+        self.path, self.offset = Path(path), 0
+
+    def __str__(self):
+        return str(self.path)
+
+    def read(self):
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.offset)
+                data = f.read()
+        except FileNotFoundError:                        # the run may not have created it yet
+            return b""
+        self.offset += len(data)
+        return data
+
+    def run(self, cmd):
+        out = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             stdin=subprocess.DEVNULL, timeout=TIMEOUT, check=True)
+        return _decode(out.stdout)
+
+    def close(self):
+        pass
+
+
+class RemoteLog:
+    """A log on another computer: `ssh://[user@]host[:port]/path`, where the path is a log file (any name) or a
+    project folder (its newest log), and `/~/x` is `x` under the remote home. Uses your own ssh (config, keys, agent),
+    through one shared connection, so a password or two-factor prompt comes once, in this terminal."""
+
+    def __init__(self, url, backoff=2.0, settle=2.0):
+        try:
+            u = urlparse(url)
+            scheme, user, host, path, port = u.scheme, u.username, u.hostname, unquote(u.path), u.port
+        except ValueError:                               # e.g. ssh://[x/p, or a port that is not a number
+            scheme = user = host = path = port = None
+        self.host = (f"{user}@" if user else "") + (host or "")
+        if scheme != "ssh" or not host or not path or path == "/" or self.host.startswith("-"):
+            sys.exit(f"give the log as ssh://host/path, not {url}")     # a leading - would be an ssh option
+        self.port = ["-p", str(port)] if port else []
+        path = path[1:] if path.startswith("/~") else path
+        self.status = None
+        self._backoff, self._settle, self._stop = backoff, settle, threading.Event()
+        self._plock = threading.Lock()                   # close() and starting a tail must not interleave
+        self._chunks, self._lock = [], threading.Lock()
+        self._received, self._proc, self._thread = 0, None, None
+        self._dir, self._first, self._control = _private_dir(), True, []
+        try:
+            if not self._users_own_controlpath():
+                self._control = ["-o", "ControlMaster=auto", "-o", f"ControlPath={self._dir}/%C",
+                                 "-o", "ControlPersist=600", "-o", "ServerAliveInterval=30"]
+            project = path.rstrip("/") or "/"
+            q = _remote(project)                         # also the login: one call decides file or folder
+            out = self.run(f"if test -d {q}; then echo D; ls -t {q}/.snakemake/log/*.snakemake.log 2>/dev/null"
+                           f" | head -1; elif test -e {q}; then echo F; fi").splitlines()
+            if not out:
+                sys.exit(f"no such log or folder on {self.host}: {path}")
+            if out[0] == "D":                            # a pipeline folder: its newest Snakemake log
+                path = "".join(out[1:2]).strip()
+                if not path:
+                    sys.exit(f"no Snakemake logs in {project} on {self.host}")
+        except subprocess.SubprocessError as e:
+            self.close()
+            sys.exit(f"ssh to {self.host} failed: {e}")
+        except OSError as e:                             # no ssh, or a bad SLITHERFLOW_SSH
+            self.close()
+            sys.exit(f"could not run ssh ({' '.join(SSH) or 'nothing given'}): {e.strerror or e}")
+        except BaseException:
+            self.close()
+            raise
+        self.path = path
+        self._thread = threading.Thread(target=self._follow, daemon=True)
+        self._thread.start()
+
+    def __str__(self):
+        return f"{self.host}:{self.path}"
+
+    def _users_own_controlpath(self):
+        """Whether the user's ssh config shares connections to this host itself: a ControlPath other than none
+        and a ControlMaster other than no (`ssh -G` prints an unset one as false)."""
+        try:
+            out = subprocess.run([*SSH, "-G", *self.port, self.host], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        opts = {}
+        for line in _decode(out.stdout).splitlines():
+            key, _, value = line.partition(" ")
+            opts[key.lower()] = value.strip().lower()
+        return (opts.get("controlpath", "none") != "none"
+                and opts.get("controlmaster", "no") not in ("no", "false"))
+
+    def _ssh(self, command):
+        return [*SSH, *self._control, *self.port, self.host, command]
+
+    def run(self, cmd):
+        """Run `cmd` on the remote host, under sh whatever the login shell (tcsh, fish), and return its output.
+        The very first call may prompt for a password on the terminal, so it gets the terminal and no timeout;
+        stdout goes to a file, because the shared connection's background process would keep a pipe open."""
+        first, self._first = self._first, False
+        out_path = os.path.join(self._dir, "out")
+        command = self._ssh("sh -c " + shlex.quote(cmd))
+        with open(out_path, "wb") as out:
+            if first:
+                subprocess.run(command, stdout=out, check=True)
+            else:
+                subprocess.run(command, stdout=out, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                               timeout=TIMEOUT, check=True)
+        with open(out_path, "rb") as f:
+            return _decode(f.read())
+
+    def _follow(self):
+        delay = self._backoff
+        while not self._stop.is_set():
+            with self._plock:
+                if self._stop.is_set():
+                    return
+                try:
+                    self._proc = subprocess.Popen(
+                        self._ssh(f"tail -c +{self._received + 1} -F {_remote(self.path)}"),
+                        stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+                except OSError:
+                    self._proc = None
+            ended = threading.Event()
+            if self._proc:
+                threading.Thread(target=self._watch, args=(self._proc, ended), daemon=True).start()
+            while self._proc and (data := self._proc.stdout.read1(65536)):
+                with self._lock:
+                    self._chunks.append(data)
+                    self._received += len(data)
+                    self.status = None
+                delay = self._backoff
+            if self._proc:
+                self._proc.wait()
+            with self._lock:
+                ended.set()
+                if self._stop.is_set():
+                    return
+                self.status = (f"lost the connection to {self.host}; reconnecting (if ssh asks you to log in "
+                               "again, it asks in the terminal where slitherflow runs)")
+            self._stop.wait(delay)
+            delay = min(delay * 2, 60)
+
+    def _watch(self, proc, ended):
+        """Clear the reconnecting warning on a quiet log too, once the connection is really back: not just the
+        tail still running (it may sit at a password prompt) but our shared connection answering `-O check`.
+        With the user's own ControlPath only new bytes clear it (in _follow)."""
+        while not ended.wait(self._settle):
+            if self.status is None or proc.poll() is not None or not self._control:
+                return
+            try:
+                ok = subprocess.run([*SSH, *self._control, *self.port, "-O", "check", self.host],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    stdin=subprocess.DEVNULL, timeout=TIMEOUT).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+            if ok:
+                with self._lock:
+                    if proc.poll() is None and not ended.is_set():
+                        self.status = None
+                return
+
+    def read(self):
+        with self._lock:
+            data, self._chunks = b"".join(self._chunks), []
+        return data
+
+    def close(self):
+        with self._plock:
+            self._stop.set()
+            proc = self._proc
+        if proc and proc.poll() is None:
+            proc.terminate()
+        if self._thread:
+            self._thread.join(timeout=5)
+        if proc:
+            if proc.stdout:
+                proc.stdout.close()
+        if self._control:
+            try:
+                subprocess.run([*SSH, *self._control, *self.port, "-O", "exit", self.host],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        shutil.rmtree(self._dir, ignore_errors=True)
+
+
+def open_log(log, project):
+    """The source for --log: a file, `latest` (the project's newest), or ssh://..."""
+    if log.startswith("ssh:"):
+        return RemoteLog(log)
+    if log == "latest":
+        logs = list((Path(project) / ".snakemake" / "log").glob("*.snakemake.log"))
+        if not logs:
+            sys.exit(f"no Snakemake log in {Path(project) / '.snakemake' / 'log'}; start the run first, or give --log")
+        return LocalLog(max(logs, key=lambda p: p.stat().st_mtime))
+    if not Path(log).is_file():
+        sys.exit(f"no such log file: {log}")
+    return LocalLog(log)
