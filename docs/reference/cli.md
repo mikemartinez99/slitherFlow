@@ -21,8 +21,8 @@ slitherflow --version
 |---|---|
 | `PROJECT` | The Snakemake project folder (where you normally run `snakemake`). Its name becomes the map's title. |
 | *(default)* | Runs `snakemake --rulegraph --nolock` in `PROJECT`, so it's safe to use while the pipeline is running. |
-| `--scan` | Reads the Snakefiles directly instead of running Snakemake, so every optional rule shows up. See [Show every optional step](../quickstart.md#show-every-optional-step). |
-| `--compare` | With `--scan`: also runs `snakemake --rulegraph` and marks the rules your current config doesn't use as optional. See [Show every optional step](../quickstart.md#show-every-optional-step). |
+| `--scan` | Reads the Snakefiles directly instead of running Snakemake, so every optional rule shows up. See [Show every optional step](../guide/drafting.md#show-every-optional-step). |
+| `--compare` | With `--scan`: also runs `snakemake --rulegraph` and marks the rules your current config doesn't use as optional. See [Show every optional step](../guide/drafting.md#show-every-optional-step). |
 | `--rulegraph FILE.dot` | Uses a saved `snakemake --rulegraph` output instead of running Snakemake. `PROJECT` is then only used for the title. |
 | `--save-rulegraph FILE.dot` | Keeps a copy of the rule graph that was used, from Snakemake or from `--scan`. |
 | `--snakemake PATH` | Uses a specific Snakemake executable (default: `snakemake` on your `PATH`). |
@@ -39,11 +39,11 @@ slitherflow --version
 | `-o`, `--output` | `render` | The map `.svg` (default: next to the spec). |
 | `--overwrite-spec` | `auto` | Replace an existing spec. By default `auto` keeps it, so your edits are safe. |
 | `--palette NAME` | `auto`, `draft`, `render` | Line colours: `okabe-ito` (default), `tol-bright`, `tol-vibrant`, `tol-muted`, `ibm` or `tab10`. A new draft gets `palette: NAME`; on `render` (and `auto` with a kept spec) it overrides the spec's `palette:` without changing the file. See [Colour palettes](spec.md#colour-palettes). |
-| `--theme THEME` | `auto`, `render`, `preview` | `light` (default), `dark`, or `auto` to follow the viewer's light/dark setting (SVG only: PNG and PDF come out light). Overrides the spec's `theme:` without changing the file. See [Dark mode](../guide/customizing.md#dark-mode). |
-| `--portrait` | `auto`, `render`, `preview` | Draw the map running down the page instead of across it. Overrides the spec's `orientation:` without changing the file (there's no `--landscape`: to draw a portrait spec across the page, remove its `orientation:`). See [Portrait maps](../guide/layout.md#portrait-maps). |
+| `--theme THEME` | `auto`, `render`, `preview` | `light` (default), `dark`, or `auto` to follow the viewer's light/dark setting (SVG only: PNG and PDF come out light). Overrides the spec's `theme:` without changing the file. See [Dark mode](../guide/output.md#light-and-dark-themes). |
+| `--portrait` | `auto`, `render`, `preview` | Draw the map running down the page instead of across it. Overrides the spec's `orientation:` without changing the file (there's no `--landscape`: to draw a portrait spec across the page, remove its `orientation:`). See [Portrait maps](../guide/output.md#portrait-maps). |
 | `--png` | `auto`, `render` | Also write a PNG at 3× resolution. Needs `rsvg-convert`. |
 | `--pdf` | `auto`, `render` | Also write a vector PDF. Needs `rsvg-convert`. |
-| `--html` | `auto`, `render` | Also write an `.html` page where pointing at a station shows its Snakemake rule. See [Show each step's code](../guide/customizing.md#show-each-steps-code). |
+| `--html` | `auto`, `render` | Also write an `.html` page where pointing at a station shows its Snakemake rule. See [Show each step's code](../guide/interactive.md). |
 | `--project DIR` | `render` | With `--html`: the Snakemake project to take the rule code from (default: the spec's folder). |
 | `--strict` | `auto`, `render` | Exit with an error if the [overlap check](../guide/layout.md#overlap-check) finds anything. Useful in CI. |
 

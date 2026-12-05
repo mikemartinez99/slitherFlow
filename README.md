@@ -8,7 +8,7 @@
 [![docs](https://img.shields.io/badge/docs-online-0072B2)](https://mikemartinez99.github.io/slitherFlow/)
 [![License: MIT](https://img.shields.io/github/license/mikemartinez99/slitherFlow)](LICENSE)
 
-slitherFlow turns a Snakemake pipeline into a subway-map figure, in the style of the nf-core pipeline diagrams. It reads your pipeline's rule graph, writes a first draft of the map as a YAML file, and draws it as an SVG (plus PNG or PDF if you want them). You then edit the YAML until the map is to your liking.
+slitherFlow turns a Snakemake pipeline into a subway-map figure, in the style of the nf-core pipeline diagrams. It reads your pipeline's rule graph, writes a first draft of the map as a YAML file, and draws it as an SVG (plus PNG or PDF if you want them). You then edit the YAML until the map is to your liking. Add `--html` to also get an [interactive version of the map](https://mikemartinez99.github.io/slitherFlow/guide/interactive/): click any station to see the actual Snakemake rule behind it.
 
 <table>
   <tr>
@@ -33,7 +33,8 @@ slitherFlow turns a Snakemake pipeline into a subway-map figure, in the style of
 
 - [Installation](https://mikemartinez99.github.io/slitherFlow/installation/)
 - [Quick start](https://mikemartinez99.github.io/slitherFlow/quickstart/)
-- [Customizing your map](https://mikemartinez99.github.io/slitherFlow/guide/customizing/)
+- [Drafting the map](https://mikemartinez99.github.io/slitherFlow/guide/drafting/) and [editing it](https://mikemartinez99.github.io/slitherFlow/guide/editing/)
+- [Output formats](https://mikemartinez99.github.io/slitherFlow/guide/output/) and the [interactive page](https://mikemartinez99.github.io/slitherFlow/guide/interactive/)
 - [Commands](https://mikemartinez99.github.io/slitherFlow/reference/cli/) and [spec reference](https://mikemartinez99.github.io/slitherFlow/reference/spec/)
 - [Examples](https://mikemartinez99.github.io/slitherFlow/examples/)
 

@@ -59,17 +59,17 @@ footnote: "One line of explanation under the legend."
 | `footnote` | One line of explanation under the legend |
 | `palette` | Line colours: a palette name such as `tol-bright`, or a list of colours (see [below](#colour-palettes)) |
 | `theme` | `light` (default), `dark`, or `auto` to follow the viewer's light/dark setting (see [below](#themes)) |
-| `orientation` | `landscape` (default), or `portrait` to run the map down the page (see [Portrait maps](../guide/layout.md#portrait-maps)) |
+| `orientation` | `landscape` (default), or `portrait` to run the map down the page (see [Portrait maps](../guide/output.md#portrait-maps)) |
 | `style` | Overrides for the default look (see [below](#style)) |
-| `repo` | The pipeline's GitHub or GitLab address. On the [`--html` page](../guide/customizing.md#show-each-steps-code), each rule's file and line then links to the code there. Give `{url: ..., ref: v1.0}` to link to a branch or tag |
+| `repo` | The pipeline's GitHub or GitLab address. On the [`--html` page](../guide/interactive.md), each rule's file and line then links to the code there. Give `{url: ..., ref: v1.0}` to link to a branch or tag |
 
 ## Trunk
 
 | Key | Meaning |
 |---|---|
 | `stations` | The trunk's stations, drawn as pills spanning its lines |
-| `lines` | The line IDs that run along the trunk, top to bottom (left to right on a [portrait](../guide/layout.md#portrait-maps) map) |
-| `labels: above` | Put the trunk's station labels above it (left of it on a [portrait](../guide/layout.md#portrait-maps) map) |
+| `lines` | The line IDs that run along the trunk, top to bottom (left to right on a [portrait](../guide/output.md#portrait-maps) map) |
+| `labels: above` | Put the trunk's station labels above it (left of it on a [portrait](../guide/output.md#portrait-maps) map) |
 | `split_gap` | Extra space before the lines split apart |
 | `branch_gap` | Extra space before the first station after the split |
 
@@ -79,11 +79,11 @@ footnote: "One line of explanation under the legend."
 |---|---|
 | `name` | The name shown in the legend (defaults to the line ID) |
 | `color` | Line colour (defaults to the next [palette](#colour-palettes) colour) |
-| `row` | Vertical position (horizontal on a [portrait](../guide/layout.md#portrait-maps) map). Negative is above the trunk, positive below, and fractions are fine |
+| `row` | Vertical position (horizontal on a [portrait](../guide/output.md#portrait-maps) map). Negative is above the trunk, positive below, and fractions are fine |
 | `optional: true` | Draw the line dashed, and add "(optional)" to its legend entry |
 | `from` | Where the line starts: a trunk station's name, `input`, or `{line, station}` to make it a branch |
 | `to` | Where the line ends: `terminus`, or `{line, station}` to join another line. By default it just stops |
-| `stations` | The line's stations, left to right (top to bottom on a [portrait](../guide/layout.md#portrait-maps) map) |
+| `stations` | The line's stations, left to right (top to bottom on a [portrait](../guide/output.md#portrait-maps) map) |
 
 ## Stations
 
@@ -91,21 +91,21 @@ footnote: "One line of explanation under the legend."
 |---|---|
 | `name`, `tool` | The label, and the smaller grey text under it |
 | `optional: true` | Dashed station circle, with "optional" added to the tool text |
-| `x` | Exact position along the map: horizontal, or vertical on a [portrait](../guide/layout.md#portrait-maps) map |
+| `x` | Exact position along the map: horizontal, or vertical on a [portrait](../guide/output.md#portrait-maps) map |
 | `gap` | Extra space before this station |
-| `label: above` / `below` | Which side the label goes on. By default it goes away from the trunk (or, on a branch, away from its parent line), and moves to the other side if a line is in the way. On a [portrait](../guide/layout.md#portrait-maps) map, `above` is the left and `below` the right |
-| `outputs` | File icons: a list of `{file, label, color, dx, dy, label_side}`. `dx` and `dy` move the icon right and down on the page, on a [portrait](../guide/layout.md#portrait-maps) map too |
+| `label: above` / `below` | Which side the label goes on. By default it goes away from the trunk (or, on a branch, away from its parent line), and moves to the other side if a line is in the way. On a [portrait](../guide/output.md#portrait-maps) map, `above` is the left and `below` the right |
+| `outputs` | File icons: a list of `{file, label, color, dx, dy, label_side}`. `dx` and `dy` move the icon right and down on the page, on a [portrait](../guide/output.md#portrait-maps) map too |
 | `feeds` | A list of `{line, station}` that this step also feeds into. The target has to be further along the map, on a different line |
-| `rule` | The Snakemake rule behind this step, shown when you point at the station on the [`--html` page](../guide/customizing.md#show-each-steps-code). Drafts fill it in |
+| `rule` | The Snakemake rule behind this step, shown when you point at the station on the [`--html` page](../guide/interactive.md). Drafts fill it in |
 
 ## Terminus
 
 | Key | Meaning |
 |---|---|
 | `name`, `sublabel` | The end station's label |
-| `row` | Vertical position (horizontal on a [portrait](../guide/layout.md#portrait-maps) map) |
+| `row` | Vertical position (horizontal on a [portrait](../guide/output.md#portrait-maps) map) |
 | `file` | Draw an output icon with this file type |
-| `x` | Exact position along the map: horizontal, or vertical on a [portrait](../guide/layout.md#portrait-maps) map |
+| `x` | Exact position along the map: horizontal, or vertical on a [portrait](../guide/output.md#portrait-maps) map |
 | `outputs` | Extra file icons, as for stations |
 | `rule` | The Snakemake rule behind it, as for stations |
 
@@ -155,7 +155,7 @@ palette: tol-bright
 | `ibm` | <span style="color:#648FFF">■</span> <span style="color:#DC267F">■</span> <span style="color:#FE6100">■</span> <span style="color:#785EF0">■</span> <span style="color:#FFB000">■</span> | Colour-blind safe (IBM Design Library). Only five colours, so on a map with more lines some share a colour |
 | `tab10` | <span style="color:#1F77B4">■</span> <span style="color:#FF7F0E">■</span> <span style="color:#2CA02C">■</span> <span style="color:#D62728">■</span> <span style="color:#9467BD">■</span> <span style="color:#8C564B">■</span> <span style="color:#E377C2">■</span> <span style="color:#7F7F7F">■</span> <span style="color:#BCBD22">■</span> <span style="color:#17BECF">■</span> | matplotlib's default colours. Familiar, but **not** colour-blind safe |
 
-To see each one on a real map, look at the [palette previews](../guide/customizing.md#change-colours).
+To see each one on a real map, look at the [palette previews](../guide/editing.md#change-colours).
 
 Or give your own colours, in the order lines should use them:
 

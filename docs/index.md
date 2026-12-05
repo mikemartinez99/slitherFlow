@@ -1,8 +1,3 @@
----
-hide:
-  - navigation
----
-
 # slitherFlow <img src="logo/slitherflow_hex.png" alt="slitherFlow logo" align="right" width="140"/>
 
 **Subway maps for Snakemake pipelines.**
@@ -27,13 +22,13 @@ slitherFlow turns a Snakemake pipeline into a subway-map figure, in the style of
 
     ---
 
-    With [`--scan`](quickstart.md#show-every-optional-step) or whatever your pipeline config passes.
+    With [`--scan`](guide/drafting.md#show-every-optional-step) or whatever your pipeline config passes.
 
 - **Keeps maps as plain YAML**
 
     ---
 
-    So the map is fully flexible and [customizable](guide/customizing.md).
+    So the map is fully flexible and [customizable](guide/editing.md).
 
 - **Writes SVG, PNG, and PDF**
 
@@ -45,19 +40,19 @@ slitherFlow turns a Snakemake pipeline into a subway-map figure, in the style of
 
     ---
 
-    Or an SVG that [follows the viewer's setting](guide/customizing.md#dark-mode), for READMEs and websites.
+    Or an SVG that [follows the viewer's setting](guide/output.md#light-and-dark-themes), for READMEs and websites.
 
 - **Previews as you edit**
 
     ---
 
-    A [live view](reference/cli.md#live-preview-preview) in your browser that redraws every time you save the YAML.
+    A [live view](guide/editing.md#edit-with-a-live-preview) in your browser that redraws every time you save the YAML.
 
 - **Shows the code behind each step**
 
     ---
 
-    An [interactive page](guide/customizing.md#show-each-steps-code) where pointing at a station shows its Snakemake rule.
+    An [interactive page](guide/interactive.md) where pointing at a station shows its Snakemake rule.
 
 - **Works from Python**
 
@@ -82,12 +77,11 @@ No pixi? See [Installation](installation.md) for installing with pip.
 
 <div class="grid cards" markdown>
 
-- **[Installation](installation.md)**: install slitherFlow and the optional tools it uses.
-- **[Quick start](quickstart.md)**: draw your first map, or try the bundled example.
-- **[Customizing your map](guide/customizing.md)**: rename steps, add tools and outputs, connect lines, change colours, switch to dark mode.
-- **[Python and notebooks](guide/python.md)**: draw and tweak maps from Python or Jupyter.
-- **[Commands](reference/cli.md)**: every command and option, including the live preview.
-- **[Spec reference](reference/spec.md)**: every option the YAML file accepts.
-- **[Citing slitherFlow](citing.md)**: how to cite it, who helped build it, and its license.
+- **[Get started](installation.md)**: install slitherFlow and draw your first map.
+- **[Drafting the map](guide/drafting.md)**: where the rule graph comes from, `--scan`, and how the draft is built.
+- **[Editing the map](guide/editing.md)**: rename steps, add tools and outputs, connect lines, change colours.
+- **[Output formats](guide/output.md)**: PNG and PDF, dark mode, portrait maps, maps in a README.
+- **[Interactive page](guide/interactive.md)**: a page where pointing at a station shows its Snakemake rule.
+- **[Reference](reference/cli.md)**: every command, option and YAML key.
 
 </div>

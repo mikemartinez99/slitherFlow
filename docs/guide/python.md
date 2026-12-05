@@ -41,7 +41,7 @@ When you're happy with it, copy the changes into the YAML file, or save the dict
 |---|---|
 | `draw(spec, palette=None, theme=None)` | Draws a spec (a path or a dictionary) and checks it for overlaps. Returns a `Map` |
 | `Map.svg`, `Map.problems`, `Map.save(path)` | The SVG text, the overlap messages, and a way to write `.svg`, `.png` or `.pdf` |
-| `Map.save(path, project=...)`, `Map.html(project)` | The [interactive page](customizing.md#show-each-steps-code), with each station's rule from the Snakemake project at `project` |
+| `Map.save(path, project=...)`, `Map.html(project)` | The [interactive page](interactive.md), with each station's rule from the Snakemake project at `project` |
 | `Map.rules(project)` | Which stations matched a rule: (stations with code, stations without, `rule:` keys naming no rule) |
 | `load_spec(path)` | Reads a YAML spec into a dictionary |
 | `spec_from_rulegraph(dot_text, title=...)` | A draft spec, as YAML text, from `snakemake --rulegraph` output |

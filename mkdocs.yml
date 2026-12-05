@@ -26,8 +26,6 @@ theme:
         icon: material/weather-sunny
         name: Switch to light mode
   features:
-    - navigation.tabs
-    - navigation.sections
     - navigation.top
     - navigation.footer
     - navigation.instant
@@ -63,13 +61,16 @@ nav:
       - Installation: installation.md
       - Quick start: quickstart.md
   - Guide:
-      - Customizing your map: guide/customizing.md
-      - Layout tips: guide/layout.md
+      - Drafting the map: guide/drafting.md
+      - Editing the map: guide/editing.md
+      - Layout: guide/layout.md
+      - Output formats: guide/output.md
+      - Interactive page: guide/interactive.md
       - Python and notebooks: guide/python.md
-      - How the first draft is built: guide/how-it-works.md
   - Reference:
       - Commands: reference/cli.md
       - Spec reference: reference/spec.md
   - Examples: examples.md
-  - Development: development.md
-  - Citing: citing.md
+  - About:
+      - Citing and contributors: citing.md
+      - Development: development.md
