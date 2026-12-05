@@ -2,13 +2,13 @@
 
 If you use slitherFlow in your work, please cite it:
 
-> Martinez, M. (2026). *slitherFlow: subway maps for Snakemake pipelines* (Version 1.2.0) [Computer software]. https://github.com/mikemartinez99/slitherFlow
+> Martinez, M. (2026). *slitherFlow: subway maps for Snakemake pipelines* (Version 1.3.0) [Computer software]. https://github.com/mikemartinez99/slitherFlow
 
 ```bibtex
 @software{slitherflow,
   author  = {Martinez, Mike},
   title   = {slitherFlow: subway maps for Snakemake pipelines},
-  version = {1.2.0},
+  version = {1.3.0},
   year    = {2026},
   url     = {https://github.com/mikemartinez99/slitherFlow}
 }
@@ -24,7 +24,7 @@ slitherFlow was inspired by [nf-metro](https://github.com/pinin4fjords/nf-metro)
 
 - [Bryn Pickering](https://github.com/brynpickering), for pixi packaging and cross-platform CI ([#2](https://github.com/mikemartinez99/slitherFlow/pull/2))
 - [Yassine Abdelouadoud](https://github.com/YassineAbdelouadoud), for handling rule-graph loops ([#10](https://github.com/mikemartinez99/slitherFlow/pull/10)) and following `rules.<name>.input` in `--scan` ([#11](https://github.com/mikemartinez99/slitherFlow/pull/11))
-- [Tom Willis](https://github.com/twillis209), for portrait maps that run down the page ([#15](https://github.com/mikemartinez99/slitherFlow/pull/15))
+- [Tom Willis](https://github.com/twillis209), for portrait maps that run down the page ([#15](https://github.com/mikemartinez99/slitherFlow/pull/15)) and the interactive `--html` page ([#16](https://github.com/mikemartinez99/slitherFlow/pull/16))
 
 ## License
 
