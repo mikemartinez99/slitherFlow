@@ -2,7 +2,7 @@
 
 **Subway maps for Snakemake pipelines.**
 
-![Version 1.2](https://img.shields.io/badge/version-1.2-009E73)
+![Version 1.3](https://img.shields.io/badge/version-1.2-009E73)
 [![Pixi](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/prefix-dev/pixi/main/assets/badge/v0.json)](https://pixi.sh)
 [![tests](https://github.com/mikemartinez99/slitherFlow/actions/workflows/tests.yml/badge.svg)](https://github.com/mikemartinez99/slitherFlow/actions/workflows/tests.yml)
 [![docs](https://img.shields.io/badge/docs-online-0072B2)](https://mikemartinez99.github.io/slitherFlow/)
