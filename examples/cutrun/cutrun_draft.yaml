@@ -9,9 +9,9 @@ input: {label: "Input", sublabel: "", file: "IN"}   # file: text on the input ic
 
 trunk:                      # steps every run goes through
   stations:
-    - {name: "Trimming", tool: ""}
-    - {name: "Alignment", tool: ""}
-    - {name: "Filter alignment", tool: "", feeds: [{line: line1, station: "Calc frip"}]}
+    - {name: "Trimming", tool: "", rule: trimming}
+    - {name: "Alignment", tool: "", rule: alignment}
+    - {name: "Filter alignment", tool: "", rule: filter_alignment, feeds: [{line: line1, station: "Calc frip"}]}
   lines: [line4, line1, line3, line2, line5]   # top -> bottom on the trunk
 
 lines:
@@ -20,34 +20,34 @@ lines:
     row: -1            # negative = above the trunk
     to: "terminus"
     stations:
-      - {name: "Peak calling narrow", tool: ""}
-      - {name: "Filter peaks", tool: ""}
-      - {name: "Calc frip", tool: ""}
-      - {name: "Frip summary", tool: ""}
+      - {name: "Peak calling narrow", tool: "", rule: peak_calling_narrow}
+      - {name: "Filter peaks", tool: "", rule: filter_peaks}
+      - {name: "Calc frip", tool: "", rule: calc_frip}
+      - {name: "Frip summary", tool: "", rule: frip_summary}
   line2:
     name: "Peak calling broad"
     row: 1
     to: {line: line1, station: "Filter peaks"}
     stations:
-      - {name: "Peak calling broad", tool: ""}
+      - {name: "Peak calling broad", tool: "", rule: peak_calling_broad}
   line3:
     name: "Plot fingerprint"
     row: 0
     to: "terminus"
     stations:
-      - {name: "Plot fingerprint", tool: ""}
+      - {name: "Plot fingerprint", tool: "", rule: plot_fingerprint}
   line4:
     name: "Plot fragments"
     row: -2            # negative = above the trunk
     to: "terminus"
     stations:
-      - {name: "Plot fragments", tool: ""}
+      - {name: "Plot fragments", tool: "", rule: plot_fragments}
   line5:
     name: "Generate signal tracks"
     row: 2
     to: "none"
     stations:
-      - {name: "Generate signal tracks", tool: ""}
+      - {name: "Generate signal tracks", tool: "", rule: generate_signal_tracks}
   side6:
     name: "Spikein alignment"
     from: "Trimming"
@@ -55,9 +55,9 @@ lines:
     # optional: true       # uncomment to draw it dashed, if these steps only run for some configs
     to: "terminus"
     stations:
-      - {name: "Spikein alignment", tool: ""}
-      - {name: "Calculate scale factors", tool: "", feeds: [{line: line5, station: "Generate signal tracks"}]}
-      - {name: "Spikein summary", tool: ""}
+      - {name: "Spikein alignment", tool: "", rule: spikeIn_alignment}
+      - {name: "Calculate scale factors", tool: "", rule: calculate_scale_factors, feeds: [{line: line5, station: "Generate signal tracks"}]}
+      - {name: "Spikein summary", tool: "", rule: spikein_summary}
   side7:
     name: "Count barcodes"
     from: "input"
@@ -65,10 +65,10 @@ lines:
     # optional: true       # uncomment to draw it dashed, if these steps only run for some configs
     to: "terminus"
     stations:
-      - {name: "Count barcodes", tool: ""}
-      - {name: "Barcode summary", tool: ""}
+      - {name: "Count barcodes", tool: "", rule: count_barcodes}
+      - {name: "Barcode summary", tool: "", rule: barcode_summary}
 
 # terminus: rule 'multiqc', the end rule that collects from the most rules (9 inputs)
-terminus: {name: "Multiqc", sublabel: "", row: 0}   # add file: "<type>" for an output icon
+terminus: {name: "Multiqc", sublabel: "", rule: multiqc, row: 0}   # add file: "<type>" for an output icon
 
 footnote: ""

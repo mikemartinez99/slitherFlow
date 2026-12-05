@@ -4,6 +4,8 @@ import sys
 
 from .style import DEFAULT_PALETTE, PALETTES
 
+YAML_WORDS = {"y", "n", "yes", "no", "on", "off", "true", "false", "null", "nan", "inf"}
+
 
 def pretty(rule):
     words = rule.replace("-", "_").split("_")
@@ -322,6 +324,8 @@ def spec_from_rulegraph(dot_text, title="My pipeline", palette=DEFAULT_PALETTE):
 
     # ---- write YAML with comments ----
     q = lambda v: '"' + str(v).replace('"', '\\"') + '"'
+    # a rule name as YAML: bare, unless YAML would read it as something else (`yes`, `null`, `1e3` ...)
+    rq = lambda r: r if re.fullmatch(r"[A-Za-z_]\w*", r) and r.lower() not in YAML_WORDS else q(r)
     out = ["# Starter slitherFlow spec generated from `snakemake --rulegraph`.",
            "# Rename stations, add tools/outputs, regroup lines and tune rows, then render with:",
            "#   slitherflow render this.yaml -o map.svg --png --pdf",
@@ -341,7 +345,7 @@ def spec_from_rulegraph(dot_text, title="My pipeline", palette=DEFAULT_PALETTE):
         if feeds.get(i):
             extra = ", feeds: [" + ", ".join(ref({"line": assigned[j][0], "station": pretty(rules[j])})
                                              for j in feeds[i]) + "]"
-        return f"{{name: {q(pretty(rules[i]))}, tool: \"\"{extra}}}"
+        return f"{{name: {q(pretty(rules[i]))}, tool: \"\", rule: {rq(rules[i])}{extra}}}"
 
     out += [f"    - {station(i)}" for i in trunk]
     trunk_ids = sorted((l for l, v in lines.items() if "from" not in v), key=lambda l: lines[l]["row"])
@@ -372,7 +376,7 @@ def spec_from_rulegraph(dot_text, title="My pipeline", palette=DEFAULT_PALETTE):
         trow = min(feeding, key=abs) if feeding else 0
         out += ["", f"# terminus: rule '{rules[term]}', the end rule that collects from the most rules "
                     f"({len(pred[term])} inputs)",
-                f'terminus: {{name: {q(pretty(rules[term]))}, sublabel: "", row: {trow}}}'
+                f'terminus: {{name: {q(pretty(rules[term]))}, sublabel: "", rule: {rq(rules[term])}, row: {trow}}}'
                 '   # add file: "<type>" for an output icon']
     out += ["", 'footnote: ""']
     if unplaced:

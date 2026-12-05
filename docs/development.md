@@ -50,6 +50,7 @@ The code lives in the `slitherflow/` package, one file per job:
 | `draft.py` | Turns a rule graph into a starter YAML spec (trunk, lines, branches, end station) |
 | `render.py` | Lays out a spec and draws it as SVG. Its docstring lists the layout and drawing steps, in order |
 | `maps.py` | `draw()`: loads a spec, renders it and checks it for overlaps; shared by the commands and Python |
+| `interactive.py` | `--html`: finds each rule's code and writes the page where pointing at a station shows it |
 | `preview.py` | `slitherflow preview`: the live preview server and its page |
 | `canvas.py` | SVG drawing helpers, which also record what was drawn where |
 | `overlaps.py` | The overlap check |

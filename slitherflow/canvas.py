@@ -22,6 +22,10 @@ class Canvas:
         self.portrait = False     # True if the map flows down the page: then row 0 is at x = trunk_y + offset[0]
         self.offset = (0, 0)      # how far shift() moved what was drawn, so the preview can undo it
         self.row_offsets = None   # portrait only: [(row, offset from row 0)], as rows aren't evenly spaced there
+        # For the interactive HTML page: while `step` is set to (key, name, rule or None) for a station (the key is
+        # unique to it), the boxes of the station and its label are noted in `hotspots` as (box, key, name, rule)
+        self.step = None
+        self.hotspots = []
         self.xmin = self.ymin = math.inf
         self.xmax = self.ymax = -math.inf
 
@@ -59,6 +63,7 @@ class Canvas:
         if track:
             self.texts.append((box, desc or s))
             self._extend(*box)
+            self._note_hotspot(box)
         role = fill if fill in THEME_ROLES else None
         colour = self.s[role] if role else fill
         self.out.append(f'<text x="{x:.1f}" y="{y:.1f}" font-family="{self.s["font"]}" font-size="{size}" '
@@ -87,6 +92,7 @@ class Canvas:
         self.out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="{self.s["background"]}" '
                         f'stroke="{self.s["ink"]}" stroke-width="3.2"{da}{self.themed("background", "ink")}/>')
         self.stations.append(((x - r, y - r, x + r, y + r), set(members), desc))
+        self._note_hotspot((x - r, y - r, x + r, y + r))
 
     def pill(self, x, y1, y2, members, w=26, desc=""):
         """An upright pill, w wide, centred on x and running from y1 to y2 (plus w/2 of rounded end at each end)."""
@@ -105,6 +111,11 @@ class Canvas:
                         f'{self.themed("background", "ink")}/>')
         self.stations.append((box, set(members), desc))
         self._extend(*box)
+        self._note_hotspot(box)
+
+    def _note_hotspot(self, box):
+        if self.step:
+            self.hotspots.append((box, *self.step))
 
     def shift(self, dx, dy):
         """Move everything drawn so far by (dx, dy): wraps it in a translated group, and moves the recorded boxes,
@@ -118,6 +129,7 @@ class Canvas:
         self.texts = [(box(b), d) for b, d in self.texts]
         self.icons = [(box(b), d) for b, d in self.icons]
         self.stations = [(box(b), m, d) for b, m, d in self.stations]
+        self.hotspots = [(box(b), *rest) for b, *rest in self.hotspots]
         self.lines = [([(x + dx, y + dy) for x, y in pts], d) for pts, d in self.lines]
         self.xmin, self.xmax, self.ymin, self.ymax = self.xmin + dx, self.xmax + dx, self.ymin + dy, self.ymax + dy
         self.offset = (self.offset[0] + dx, self.offset[1] + dy)

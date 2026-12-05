@@ -53,6 +53,12 @@ slitherFlow turns a Snakemake pipeline into a subway-map figure, in the style of
 
     A [live view](reference/cli.md#live-preview-preview) in your browser that redraws every time you save the YAML.
 
+- **Shows the code behind each step**
+
+    ---
+
+    An [interactive page](guide/customizing.md#show-each-steps-code) where pointing at a station shows its Snakemake rule.
+
 - **Works from Python**
 
     ---
