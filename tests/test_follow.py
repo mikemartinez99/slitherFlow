@@ -15,6 +15,8 @@ FAKESSH = os.path.join(os.path.dirname(__file__), "data", "fakessh")
 
 @pytest.fixture
 def fake_ssh(monkeypatch, tmp_path):
+    if os.name == "nt":
+        pytest.skip("the fake ssh is a bash script")
     calls = tmp_path / "fakessh.log"
     calls.write_text("")
     monkeypatch.setattr(follow, "SSH", [FAKESSH])
@@ -39,6 +41,8 @@ def remote_project(tmp_path):
 def no_stray_processes(tmp_path):
     """Fails a test that leaves a process (a tail, an ssh) running whose command line mentions its tmp_path."""
     yield
+    if os.name == "nt":                  # no pgrep
+        return
     for _ in range(40):
         found = subprocess.run(["pgrep", "-fl", str(tmp_path)], stdout=subprocess.PIPE).stdout
         if not found:
@@ -154,6 +158,17 @@ def test_every_call_shares_one_connection(fake_ssh, remote_project, opened):
         assert all(opt in l for l in lines)
     assert any("-O exit" in l for l in lines)
     assert not os.path.exists(os.path.dirname(paths.pop()))
+
+
+def test_no_shared_connection_where_ssh_cannot_share(fake_ssh, remote_project, monkeypatch, opened):
+    monkeypatch.setattr(follow, "SHARE", False)          # as on Windows
+    proj, new = remote_project
+    log = RemoteLog(f"ssh://cluster{proj}")
+    opened(log)
+    assert read_until(log, b"new\n") == b"new\n"
+    log.close()
+    calls = fake_ssh.read_text()
+    assert "Control" not in calls and "-O " not in calls and "-G" not in calls
 
 
 def test_users_own_controlpath_wins(fake_ssh, tmp_path, monkeypatch, opened):
@@ -292,7 +307,7 @@ def test_a_missing_ssh_exits_with_a_message(monkeypatch, tmp_path, ssh):
     private = tmp_path / "private"
     monkeypatch.setattr(follow, "_private_dir", lambda: (private.mkdir(), str(private))[1])
     with pytest.raises(SystemExit, match="could not run ssh"):
-        RemoteLog(f"ssh://cluster{tmp_path}/a.log")
+        RemoteLog("ssh://cluster/runs/a.log")
     assert not private.exists()
 
 

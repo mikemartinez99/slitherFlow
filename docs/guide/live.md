@@ -42,7 +42,7 @@ Host cluster
     User your-username
 ```
 
-You log in once, at startup, in the terminal. slitherFlow opens one shared connection and sends everything through it (reading the log, asking the scheduler), so a password or two-factor prompt does not come back on every check. If your `~/.ssh/config` sets both `ControlPath` (to anything but `none`) and `ControlMaster` (to anything but `no`) for the host, slitherFlow uses your shared connection instead of opening its own; with only one of the two set, it opens its own.
+You log in once, at startup, in the terminal. slitherFlow opens one shared connection and sends everything through it (reading the log, asking the scheduler), so a password or two-factor prompt does not come back on every check. If your `~/.ssh/config` sets both `ControlPath` (to anything but `none`) and `ControlMaster` (to anything but `no`) for the host, slitherFlow uses your shared connection instead of opening its own; with only one of the two set, it opens its own. On Windows, whose ssh cannot share a connection, each command logs in on its own (reading the log, then each scheduler check), so set up an ssh key or agent first to avoid being asked every time.
 
 If the connection drops, the box says so and slitherFlow reconnects and carries on from where it was. If the shared connection itself had to be reopened, you may be asked to log in again in the terminal; the box keeps its warning until the connection is back. Commands on the cluster run under `sh`, so any login shell (bash, zsh, tcsh, fish) works.
 

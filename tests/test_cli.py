@@ -1,4 +1,6 @@
 """The command line, end to end (no Snakemake needed: every test uses a saved rule graph)."""
+import os
+
 import pytest
 
 import slitherflow
@@ -79,6 +81,7 @@ def test_live_wires_up_serve_live(monkeypatch):
     assert seen["project"] is None and seen["log"] == "x.log"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs SIGTERM and a bash fake ssh")
 def test_live_tidies_up_on_sigterm(tmp_path):
     """A SIGTERM ends `live` as Ctrl-C does: the ssh connection's folder and the remote tail go."""
     import glob

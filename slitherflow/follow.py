@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 SSH = os.environ.get("SLITHERFLOW_SSH", "ssh").split()      # for testing without a cluster
+SHARE = os.name != "nt"         # Windows' OpenSSH has no ControlMaster: there, each command logs in on its own
 TIMEOUT = 30
 
 
@@ -86,7 +87,7 @@ class RemoteLog:
         self._received, self._proc, self._thread = 0, None, None
         self._dir, self._first, self._control = _private_dir(), True, []
         try:
-            if not self._users_own_controlpath():
+            if SHARE and not self._users_own_controlpath():
                 self._control = ["-o", "ControlMaster=auto", "-o", f"ControlPath={self._dir}/%C",
                                  "-o", "ControlPersist=600", "-o", "ServerAliveInterval=30"]
             project = path.rstrip("/") or "/"
@@ -131,6 +132,8 @@ class RemoteLog:
                 and opts.get("controlmaster", "no") not in ("no", "false"))
 
     def _ssh(self, command):
+        if not SSH:
+            raise FileNotFoundError(2, "no ssh command given")
         return [*SSH, *self._control, *self.port, self.host, command]
 
     def run(self, cmd):
