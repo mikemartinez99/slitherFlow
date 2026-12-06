@@ -1,4 +1,6 @@
 """The command line, end to end (no Snakemake needed: every test uses a saved rule graph)."""
+import os
+
 import pytest
 
 import slitherflow
@@ -60,3 +62,60 @@ def test_palette_flag(tmp_path):
 def test_unknown_palette_flag_is_rejected(tmp_path):
     with pytest.raises(SystemExit):
         slitherflow.main(["draft", "my-pipeline", "--rulegraph", DOT, "-o", str(tmp_path / "s.yaml"), "--palette", "nope"])
+
+
+SPEC = EXAMPLES / "mirnaseq" / "mirnaseq.yaml"
+
+
+def test_live_needs_a_log():
+    with pytest.raises(SystemExit, match="give --log .*'latest'.*ssh://host/path"):
+        slitherflow.main(["live", str(SPEC)])
+
+
+def test_live_wires_up_serve_live(monkeypatch):
+    seen = {}
+    monkeypatch.setattr("slitherflow.cli.serve_live", lambda **kw: seen.update(kw))
+    slitherflow.main(["live", str(SPEC), "--log", "x.log", "--no-browser"])
+    assert seen["open_browser"] is False
+    assert seen["scheduler"] == "auto" and seen["queue_interval"] == 20 and seen["port"] == 8000
+    assert seen["project"] is None and seen["log"] == "x.log"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs SIGTERM and a bash fake ssh")
+def test_live_tidies_up_on_sigterm(tmp_path):
+    """A SIGTERM ends `live` as Ctrl-C does: the ssh connection's folder and the remote tail go."""
+    import glob
+    import os
+    import signal
+    import subprocess
+    import sys
+    import time
+    fakessh = os.path.join(os.path.dirname(__file__), "data", "fakessh")
+    log = tmp_path / "run.log"
+    log.write_text("Building DAG of jobs...\n")
+    env = dict(os.environ, SLITHERFLOW_SSH=fakessh, HOME=str(tmp_path))
+    before = set(glob.glob("/tmp/sf-*"))
+    proc = subprocess.Popen([sys.executable, "-m", "slitherflow", "live", str(SPEC), "--log", f"ssh://host{log}",
+                             "--no-browser", "--port", "0"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=env, text=True)
+    try:
+        line = proc.stdout.readline()                # printed with flush, so it arrives while the server runs
+        assert "http://127.0.0.1:" in line
+        mine = set(glob.glob("/tmp/sf-*")) - before
+        assert mine
+        proc.send_signal(signal.SIGTERM)
+        out, err = proc.communicate(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+    assert proc.returncode == 0, err
+    assert "stopped" in out
+    for _ in range(40):
+        left = [d for d in mine if os.path.exists(d)]
+        tails = subprocess.run(["pgrep", "-f", f"tail -c .*{log}"], stdout=subprocess.PIPE).stdout
+        if not left and not tails:
+            break
+        time.sleep(0.05)
+    assert not left, left
+    assert not tails, tails

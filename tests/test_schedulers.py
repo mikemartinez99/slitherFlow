@@ -1,0 +1,163 @@
+"""Scheduler counts: which rules a SLURM job belongs to, and what squeue says about them."""
+import subprocess
+
+import pytest
+
+from slitherflow.schedulers import NoScheduler, Slurm, make_scheduler, rules_in_comment
+
+RULES = {"star_align", "shrink_bam", "index_bam", "regtools_junctions", "summarise"}
+
+
+def test_rules_in_a_comment():
+    assert rules_in_comment("rule_summarise", RULES) == ["summarise"]
+    assert rules_in_comment("rule_summarise_wildcards_sample=A", RULES) == ["summarise"]
+    assert rules_in_comment("rule_per_sample_index_bam_regtools_junctions_shrink_bam",
+                            RULES) == ["index_bam", "regtools_junctions", "shrink_bam"]
+    assert rules_in_comment("rule_per_sample_index_bam_regt...", RULES) == ["index_bam"]
+
+
+def test_the_longer_of_two_rule_names_wins():
+    assert rules_in_comment("rule_align_reads", {"align", "align_reads"}) == ["align_reads"]
+    assert rules_in_comment("rule_align", {"align", "align_reads"}) == ["align"]
+
+
+def test_only_whole_pieces_match():
+    assert rules_in_comment("rule_sorted_index_bam", {"ind"}) == []
+    assert rules_in_comment("rule_sorted_index_bam", {"index"}) == ["index"]
+    assert rules_in_comment("rule_summarise_wildcards_summarise", RULES) == ["summarise"]
+
+
+def test_counts_from_squeue():
+    out = "1|PENDING|rule_summarise\n2|RUNNING|rule_summarise\n3|RUNNING|rule_per_sample_index_bam_shrink_bam\n"
+    counts, note, totals, _ = Slurm("RUN", lambda cmd: out, RULES).poll()
+    assert counts["summarise"] == {"queued": 1, "running": 1}
+    assert counts["shrink_bam"] == {"queued": 0, "running": 1}
+    assert note is None
+
+
+def test_totals_count_each_slurm_job_once():        # a group job is one job, and off-map jobs count too
+    out = ("1|PENDING|rule_per_sample_index_bam_shrink_bam\n2|RUNNING|rule_per_sample_index_bam_shrink_bam\n"
+           "3|RUNNING|rule_tidy_up\n4|PENDING|rule_tidy_up\n5|PENDING|\n")
+    counts, _, totals, _ = Slurm("RUN", lambda cmd: out, RULES).poll({"tidy_up"})
+    assert totals == {"queued": 3, "running": 2}
+    assert counts["index_bam"] == counts["shrink_bam"] == {"queued": 1, "running": 1}
+    assert "tidy_up" not in counts
+
+
+def test_an_off_map_rule_containing_a_map_rule_name_counts_for_itself():
+    out = "1|RUNNING|rule_pre_merge\n2|PENDING|rule_merge_extra\n3|RUNNING|rule_merge\n"
+    counts, _, totals, _ = Slurm("RUN", lambda cmd: out, {"merge"}).poll({"merge", "pre_merge", "merge_extra"})
+    assert counts == {"merge": {"queued": 0, "running": 1}}
+    assert totals == {"queued": 1, "running": 2}
+
+
+def test_configuring_and_completing_count_as_running():
+    out = "1|CONFIGURING|rule_summarise\n2|COMPLETING|rule_summarise\n"
+    counts, _, _, _ = Slurm("RUN", lambda cmd: out, RULES).poll()
+    assert counts["summarise"] == {"queued": 0, "running": 2}
+
+
+def test_no_jobs_gives_empty_counts():
+    assert Slurm("RUN", lambda cmd: "", RULES).poll() == ({}, None, {"queued": 0, "running": 0}, {})
+
+
+def test_the_squeue_command():
+    seen = []
+    Slurm("RUN-ID", lambda cmd: seen.append(cmd) or "", RULES).poll()
+    assert seen == ["squeue --name RUN-ID -h -o '%i|%T|%k'"]
+
+
+def test_the_run_id_is_quoted():
+    seen = []
+    Slurm("RUN ID;rm", lambda cmd: seen.append(cmd) or "", RULES).poll()
+    assert seen == ["squeue --name 'RUN ID;rm' -h -o '%i|%T|%k'"]
+
+
+@pytest.mark.parametrize("error", [
+    OSError("squeue: command not found"),
+    subprocess.CalledProcessError(1, "squeue"),
+    subprocess.TimeoutExpired("squeue", 10),
+])
+def test_squeue_failing_falls_back_and_says_why(error):      # Review Focus 4
+    def broken(cmd):
+        raise error
+    counts, note, totals, _ = Slurm("RUN", broken, RULES).poll()
+    assert counts is None and totals is None and "squeue" in note
+
+
+def test_a_failed_squeue_note_is_short():
+    def broken(cmd):
+        raise subprocess.CalledProcessError(255, ["ssh", "-o", "ControlPath=/tmp/sf-x/%C", "h", cmd],
+                                            stderr=b"\nslurm_load_jobs error: Unable to contact slurm controller\nmore\n")
+    _, note, _, _ = Slurm("RUN", broken, RULES).poll()
+    assert note == ("could not read the SLURM queue "
+                    "(squeue failed: slurm_load_jobs error: Unable to contact slurm controller)")
+
+
+def test_no_scheduler_has_no_counts():
+    assert NoScheduler().poll() == (None, None, None, None)
+
+
+def test_make_scheduler_kinds():
+    run = lambda cmd: ""
+    assert isinstance(make_scheduler("none", "RUN", run, RULES), NoScheduler)
+    assert make_scheduler("none", "RUN", run, RULES).poll() == (None, None, None, None)
+    assert isinstance(make_scheduler("auto", "RUN", run, RULES), Slurm)
+    assert make_scheduler("auto", None, run, RULES).poll() == (None, None, None, None)
+    assert isinstance(make_scheduler("slurm", "RUN", run, RULES), Slurm)
+
+
+def test_slurm_without_a_run_id_waits_for_it():
+    assert make_scheduler("slurm", None, lambda cmd: "", RULES).poll() == (
+        None, "waiting for the SLURM run ID", None, None)
+
+
+def test_unknown_scheduler_kind_is_an_error():
+    with pytest.raises(ValueError):
+        make_scheduler("pbs", "RUN", lambda cmd: "", RULES)
+
+
+# ---- job groups ----------------------------------------------------------------------------------------------
+from slitherflow.schedulers import cut_off, read_job_name
+
+GROUP_RULES = {"align_reads", "index_bam", "shrink_bam", "count_reads", "sample_qc", "quant"}
+
+
+def test_a_single_jobs_name_has_no_group():
+    assert read_job_name("rule_index_bam_wildcards_s1", GROUP_RULES) == (None, ["index_bam"], False)
+
+
+def test_a_group_jobs_comment_names_its_group_and_rules():
+    assert read_job_name("rule_per_sample_count_reads_index_bam", GROUP_RULES) == (
+        "per_sample", ["count_reads", "index_bam"], False)
+
+
+def test_a_list_cut_short_is_partial():
+    assert read_job_name("rule_per_sample_count_reads_index_bam_...", GROUP_RULES) == (
+        "per_sample", ["count_reads", "index_bam"], True)
+
+
+def test_a_log_folder_names_its_group_too():
+    assert read_job_name("group_by_sample_quant", GROUP_RULES) == ("by_sample", ["quant"], False)
+
+
+def test_a_group_name_ending_in_part_of_a_rule_name():     # "sample" begins "sample_qc"
+    assert read_job_name("rule_per_sample_quant_sample_qc", GROUP_RULES) == ("per_sample", ["quant", "sample_qc"],
+                                                                             False)
+
+
+def test_the_rules_cut_off_come_after_the_last_listed():
+    groups = {"per_sample": {"align_reads", "count_reads", "index_bam", "shrink_bam"}}
+    assert cut_off("per_sample", ["count_reads", "index_bam"], True, groups) == {"shrink_bam"}
+    assert cut_off("per_sample", ["count_reads", "index_bam"], False, groups) == set()
+    assert cut_off("other", ["count_reads"], True, groups) == set()
+
+
+def test_a_cut_short_group_job_counts_for_the_rules_cut_off():
+    out = "7|RUNNING|rule_per_sample_count_reads_index_bam_...\n"
+    groups = {"per_sample": {"align_reads", "count_reads", "index_bam", "shrink_bam"}}
+    counts, _, totals, jobs = Slurm("RUN", lambda cmd: out, GROUP_RULES).poll(GROUP_RULES, groups)
+    assert set(counts) == {"count_reads", "index_bam", "shrink_bam"}     # not align_reads: it sorts first
+    assert totals == {"queued": 0, "running": 1}
+    assert jobs == {"7": {"state": "running", "group": "per_sample", "rules": ["count_reads", "index_bam"],
+                          "partial": True}}

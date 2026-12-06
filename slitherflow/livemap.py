@@ -1,0 +1,725 @@
+"""The live map's page: the `--html` page with a layer on top that shows a Snakemake run as it goes.
+
+    geo = geometry(m, sources)                       # where the stations and lines are, as plain JSON
+    html = live_page(m, project, sources, geo)
+
+The page asks the server for a run-state snapshot (see runstate.RunState.snapshot) at `state` twice a second and
+draws from it: a ring round each station filling with the share of its rule's jobs done, the line from it to the
+next station lighting up likewise, a token running along that line for each job that finishes, and a status box.
+"""
+import json
+import math
+import signal
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+
+from .follow import LocalLog, open_log
+from .interactive import match_rules, rule_sources
+from .maps import draw, load_spec
+from .runlog import LogReader
+from .runstate import RunState
+from .schedulers import make_scheduler
+
+
+def station_rules(m, sources):
+    """{rule: [box of each station marker showing it]} for a drawn map. A station's rule is its `rule:`, else the
+    rule from `sources` it is matched to by name, else its name as written: unlike the `--html` page, the live map
+    needs no code for a station (its rule may come from a module), only a name to find in the log."""
+    cv = m.canvas
+    found, _ = match_rules(cv.hotspots, sources)
+    markers = {tuple(b) for b, _, _ in cv.stations}  # the hotspots also hold the labels' boxes
+    rules = {}
+    for box, key, name, wanted in cv.hotspots:
+        if tuple(box) not in markers:
+            continue
+        rule = found[key][1] or (str(wanted) if wanted is not None else str(name))
+        if tuple(box) not in rules.setdefault(rule, []):
+            rules[rule].append(tuple(box))
+    return rules
+
+
+def geometry(m, sources):
+    """What the page needs to draw a run on the map, as plain JSON:
+    {"lines": [{"pts": [[x, y], ...], "colour"}], "width": line width, "corner": the radius of its bends,
+     "stations": {rule: {"boxes": [[x0, y0, x1, y1], ...], "name", "hops": [[line, from, to, next rule or None]]}},
+     "labels": [[x0, y0, x1, y1], ...] (the stations' labels, for a group's badge to keep clear of)}.
+    A hop is the stretch of a line from one of the rule's stations (`from`, a length along the line) to the next
+    station on it (`to`), or to the line's end; it lights up as the rule's jobs finish, and tokens run along it."""
+    cv = m.canvas
+    found, _ = match_rules(cv.hotspots, sources)
+    names = {}
+    for box, key, name, wanted in cv.hotspots:
+        names.setdefault(found[key][1] or (str(wanted) if wanted is not None else str(name)), str(name))
+    boxes = station_rules(m, sources)
+    lines = [{"pts": [[round(x, 1), round(y, 1)] for x, y in pts], "colour": colour}
+             for (pts, _), colour in zip(cv.lines, cv.line_colours)]
+    stations = {rule: {"boxes": [[round(v, 1) for v in b] for b in bs], "name": names[rule], "hops": []}
+                for rule, bs in boxes.items()}
+    for i, ln in enumerate(lines):
+        stops = []                                   # (length along the line, rule) of each station it passes
+        for rule, bs in boxes.items():
+            for b in bs:
+                d, at = _nearest(ln["pts"], b)
+                if d <= 3:
+                    stops.append((at, rule))
+        stops.sort()
+        end = _length(ln["pts"])
+        for k, (at, rule) in enumerate(stops):
+            nxt = stops[k + 1] if k + 1 < len(stops) else None
+            to = nxt[0] if nxt else end
+            if to - at > 12:                         # a line ending at the station: no token to send nowhere
+                stations[rule]["hops"].append([i, round(at, 1), round(to, 1), nxt[1] if nxt else None])
+    markers = {tuple(b) for b, _, _ in cv.stations}
+    labels = [[round(v, 1) for v in box] for box, _, _, _ in cv.hotspots if tuple(box) not in markers]
+    return {"lines": lines, "stations": stations, "width": cv.s["line_width"], "corner": cv.s["corner"],
+            "labels": labels}
+
+
+def _length(pts):
+    return sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+
+
+def _nearest(pts, box):
+    """(distance from the box to the polyline, length along the polyline of its closest point; where the line
+    goes through the box, its point closest to the box's centre)."""
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    hw, hh = (box[2] - box[0]) / 2, (box[3] - box[1]) / 2
+    best, at, run = (math.inf, math.inf), 0, 0
+    for a, b in zip(pts, pts[1:]):
+        seg = math.dist(a, b)
+        if (min(a[0], b[0]) > box[2] + 3 or max(a[0], b[0]) < box[0] - 3 or
+                min(a[1], b[1]) > box[3] + 3 or max(a[1], b[1]) < box[1] - 3):
+            run += seg                               # nowhere near: skip the sampling
+            continue
+        k = max(1, int(seg))                         # every pixel or so
+        for i in range(k + 1):
+            x, y = a[0] + (b[0] - a[0]) * i / k, a[1] + (b[1] - a[1]) * i / k
+            key = (math.hypot(max(abs(x - cx) - hw, 0), max(abs(y - cy) - hh, 0)), math.hypot(x - cx, y - cy))
+            if key < best:
+                best, at = key, run + seg * i / k
+        run += seg
+    return best[0], at
+
+
+class LiveRun:
+    """A followed run: the log source, the reader and state it feeds, and the scheduler's queue.
+
+    step(now) reads new log bytes (called by each /state request); poll_queue() asks the scheduler for its
+    counts (called only by the queue thread, started with start_queue_thread, never from a request, so a slow
+    squeue cannot hold up /state). A lock guards the reader, state and scheduler; it is not held during poll."""
+
+    def __init__(self, source, state, scheduler_kind, rules, queue_interval=20):
+        self.source, self.state, self.kind, self.rules = source, state, scheduler_kind, set(rules)
+        self.queue_interval = max(queue_interval, 15)
+        self.reader = LogReader()
+        self.lock = threading.Lock()
+        self.wake, self.stop = threading.Event(), threading.Event()
+        self.thread = None
+        self._make_scheduler(None)
+
+    def _make_scheduler(self, run_id):
+        self.scheduler = make_scheduler(self.kind, run_id, self.source.run, self.rules)
+        self.state.set_queue(None, getattr(self.scheduler, "note", None))
+        self.wake.set()                                  # poll soon, not after a whole interval
+
+    def step(self, now=None):
+        now = time.time() if now is None else now
+        with self.lock:
+            data = self.source.read()
+            events = self.reader.feed(data) if data else []
+            had = self.state.slurm_run_id
+            self.state.apply(events, now)
+            if self.state.slurm_run_id != had:
+                self._make_scheduler(self.state.slurm_run_id)
+
+    def poll_queue(self):
+        with self.lock:                                  # every rule the run has so far, not only the map's
+            scheduler, known = self.scheduler, set(self.state.totals)
+            groups, asked = self.state.group_rules(), self.state.known_jobs()
+        counts, note, totals, jobs = scheduler.poll(known, groups)     # may be slow: no lock held
+        with self.lock:
+            if scheduler is self.scheduler:              # not replaced meanwhile
+                self.state.set_queue(counts, note, totals, jobs, asked)
+
+    def snapshot(self, now=None):
+        with self.lock:
+            snap = self.state.snapshot(time.time() if now is None else now)
+        snap["connection"] = self.source.status
+        return snap
+
+    def start_queue_thread(self):
+        def loop():
+            while not self.stop.is_set():
+                self.wake.wait(self.queue_interval)
+                self.wake.clear()
+                if self.stop.is_set():
+                    break
+                try:
+                    self.poll_queue()
+                except Exception as e:                   # keep polling whatever one poll did
+                    with self.lock:
+                        self.state.set_queue(None, f"could not read the queue ({e})")
+        self.thread = threading.Thread(target=loop, daemon=True)
+        self.thread.start()
+
+    def stop_queue_thread(self):
+        self.stop.set()
+        self.wake.set()
+        if self.thread:
+            self.thread.join(timeout=5)
+
+
+def make_live_handler(page, run):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urlparse(self.path)
+            if url.path == "/":
+                self._send("text/html; charset=utf-8", page)
+            elif url.path == "/state":
+                run.step(time.time())
+                self._send("application/json", json.dumps(run.snapshot(time.time())))
+            else:
+                self.send_error(404)
+
+        def _send(self, content_type, text):
+            body = text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    return Handler
+
+
+def start_live_server(page, run, port):
+    """A server for the live page on 127.0.0.1, on `port` if it is free and on any free port otherwise."""
+    handler = make_live_handler(page, run)
+    try:
+        return ThreadingHTTPServer(("127.0.0.1", port), handler)
+    except OSError:
+        return ThreadingHTTPServer(("127.0.0.1", 0), handler)
+
+
+def serve_live(spec, project, log, scheduler, queue_interval, palette, theme, orientation,
+               port, open_browser):
+    """Draw the map, follow the run and serve the live page until Ctrl-C (or a SIGTERM, which tidies up the
+    same way: the ssh connection, the remote tail and the private folder go too)."""
+    on_main = threading.current_thread() is threading.main_thread()
+    if on_main:                                      # a signal handler can only be set from the main thread
+        def stop(signum, frame):
+            raise KeyboardInterrupt
+        before = signal.signal(signal.SIGTERM, stop)
+    try:
+        _serve_live(spec, project, log, scheduler, queue_interval, palette, theme, orientation,
+                    port, open_browser)
+    except KeyboardInterrupt:                        # while starting up; once serving, _serve_live says it
+        print("\nstopped", flush=True)
+    finally:
+        if on_main:
+            signal.signal(signal.SIGTERM, before)
+
+
+def _serve_live(spec, project, log, scheduler, queue_interval, palette, theme, orientation,
+                port, open_browser):
+    from pathlib import Path
+    if not Path(spec).is_file():
+        sys.exit(f"spec not found: {spec}")
+    project = Path(project) if project else Path(spec).resolve().parent
+    if not project.is_dir():
+        sys.exit(f"project directory not found: {project}")
+    spec = load_spec(spec)
+    spec.pop("footnote", None)          # written for the static map; the live page's own hint says what to do
+    m = draw(spec, palette=palette, theme=theme, orientation=orientation)
+    sources = rule_sources(project)
+    rules = station_rules(m, sources)
+    geo = geometry(m, sources)
+    page = live_page(m, project, sources, geo)
+    source = open_log(log, project)
+    try:
+        run = LiveRun(source, RunState(set(rules)), scheduler, set(rules), queue_interval)
+        server = start_live_server(page, run, port)
+        run.start_queue_thread()
+        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        print(f"following {source} at {url}  (Ctrl-C to stop)", flush=True)
+        if open_browser:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nstopped", flush=True)
+        finally:
+            server.server_close()
+            run.stop_queue_thread()
+    finally:
+        source.close()
+
+
+def live_page(m, project, sources, geo):
+    """The `--html` page for map `m`, with a hover area for every station, the live styles in <head> and the live
+    layer before </body>."""
+    html = m.html(project, sources, every_station=True)     # a station with no code still shows its jobs
+    data = json.dumps(geo).replace("<", "\\u003c")    # no "</script>" or "<!--" for the HTML parser to see
+    extra = LIVE_BOX + LIVE_JS.replace("__COUNTS__", COUNTS_JS.strip()).replace("__GEO__", data)
+    for was, now in LIVE_WORDING:
+        if html.count(was) != 1:
+            raise RuntimeError(f"the --html page has changed: update LIVE_WORDING's {was[:40]!r}")
+        html = html.replace(was, now)
+    top, _, rest = html.partition("</head>")         # styled before the page's own script places a linked panel
+    html = top + LIVE_CSS + "</head>" + rest
+    head, _, tail = html.rpartition("</body>")
+    return head + extra + "</body>" + tail
+
+
+# What a station's counts mean, added to the `?` help
+LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued</b>: waiting in the cluster's queue.
+                   <b>To come</b>: not yet submitted, mostly because earlier steps aren't finished; a job just
+                   submitted counts here until the queue is next checked. Without a scheduler, nothing shows as
+                   queued</dd>
+  <dt>A faded station</dt><dd>Its rule has no jobs in this run: its outputs are up to date, or the map names a
+                   rule the run doesn't have</dd>
+  <dt>Job groups</dt><dd>Stations with the same lettered badge run together in group jobs; pointing at one lights
+                   up the others. The box counts each group's cluster jobs</dd>
+"""
+
+# The --html page's words that the live page changes: a station's panel shows its jobs, and its code only on asking
+LIVE_WORDING = [
+    ("<dt>See a step's code</dt><dd>Point at or tap its station. Click to keep it open; <kbd>Esc</kbd> or &times; "
+     "closes it</dd>",
+     "<dt>See a step's jobs</dt><dd>Point at or tap its station. Click to keep it open, then Show code for its "
+     "rule; <kbd>Esc</kbd> or &times; closes it</dd>"),
+    ("  <dt>Share a step</dt><dd>Copy link, in a step's open code</dd>\n</dl>",   # a link to a page on this
+     LIVE_HELP + "</dl>"),                                                         # computer: no one to share with
+    ('<p id="hint">Point at a station to see its code; click it to keep the code open.',
+     '<p id="hint">Point at a station to see its jobs; click it to keep them open and show its code.'),
+]
+
+
+LIVE_CSS = """
+<style>
+  #sf-live .fill { fill: none; }
+  #sf-live .fill.done { fill: #16a34a; opacity: 0.8; }
+  #sf-live .fill.running { fill: #f59e0b; opacity: 0.3; }
+  #sf-live .fill.failed { fill: #dc2626; opacity: 0.85; }
+  #sf-live .veil { fill: none; }
+  #sf-live .veil.none { fill: var(--sf-halo, var(--bg)); fill-opacity: 0.75; }
+  #sf-live-lines .track { fill: none; stroke-width: 4; stroke: var(--edge); opacity: 0; }
+  #sf-live-lines .track.running, #sf-live-lines .track.failed, #sf-live-lines .track.partial { opacity: 1; }
+  #sf-live-lines .track.queued { opacity: 1; stroke: #9ca3af; stroke-dasharray: 3 3; }
+  #sf-live-lines .ring { fill: none; stroke-width: 4; stroke-linecap: round; transition: stroke-dasharray 0.4s; }
+  #sf-live-lines .ring.running { stroke: #f59e0b; animation: sf-pulse 1.2s ease-in-out infinite; }
+  #sf-live-lines .ring.done { stroke: #16a34a; }
+  #sf-live-lines .ring.partial { stroke: #f59e0b; }
+  #sf-live-lines .ring.failed { stroke: #dc2626; }
+  #sf-live-lines .shade { fill: none; stroke: var(--bg); stroke-opacity: 0.72; stroke-linecap: butt;
+                    transition: stroke-dasharray 0.5s; }
+  #map svg > text { paint-order: stroke; stroke: var(--sf-halo, var(--bg)); stroke-width: 5px;
+                    stroke-linejoin: round; }      /* a halo: a line behind a label is masked round its letters */
+  #sf-live-lines .token { stroke: var(--bg); stroke-width: 2.5; }
+  @keyframes sf-pulse { 50% { stroke-opacity: 0.25; } }
+  #sf-run { position: fixed; left: 12px; top: 12px; z-index: 5; font: 13px system-ui, sans-serif;
+            background: var(--panel); color: var(--ink); border: 1px solid var(--edge); border-radius: 8px;
+            padding: 8px 12px; min-width: 260px; max-width: 420px; }
+  #sf-run .bar { height: 6px; border-radius: 3px; background: var(--edge); margin-top: 6px; overflow: hidden; }
+  #sf-run .bar i { display: block; height: 100%; width: 0; background: #16a34a; transition: width 0.4s; }
+  #sf-run.failed .bar i { background: #dc2626; }
+  #sf-run .muted { color: var(--muted); }
+  #sf-run ul { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; }
+  #sf-run li { display: flex; justify-content: space-between; gap: 16px; }
+  #sf-run li.failed { color: #dc2626; }
+  #sf-run .notes p { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+  #sf-run .notes p.warn { color: #b45309; }
+  #sf-run .notes p.end { color: #16a34a; font-weight: 600; }
+  #sf-run.failed .notes p.end { color: #dc2626; }
+  .sf-counts { padding: 6px 12px; font: 13px system-ui, sans-serif; border-bottom: 1px solid var(--edge); }
+  .sf-counts .failed { color: #dc2626; }
+  #panel:not(:has(pre)) #panel-copy, #panel:not(:has(pre)) #panel-code { display: none; }  /* no code here */
+  /* the code waits for Show code: until then a panel shows the counts and where the rule is */
+  #panel:not(.code) #panel-body > :not(.sf-counts), #panel:not(.code) #panel-copy { display: none; }
+  #panel-link { display: none; }        /* a link to this computer's page: of no use to anyone else */
+  #panel:not(.code) .sf-counts { border-bottom: 0; }
+  /* ...but with `repo:` in the spec, the link to the rule's code in the repository stays */
+  #panel:not(.code) #panel-body > .sf-counts + .sf-head:has(a) { display: flex; padding-bottom: 8px; }
+  #panel:not(.code) .sf-counts:has(+ .sf-head a) { padding-bottom: 0; }
+  .sf-counts .grp { margin-top: 4px; color: var(--muted); max-width: 360px; }
+  .sf-counts .grp b { color: var(--ink); font-weight: 600; }
+  .sf-tag { display: inline-block; min-width: 9px; padding: 0 4px; border-radius: 4px; color: #fff;
+            font: 700 11px/16px system-ui, sans-serif; text-align: center; }
+  #sf-live .badge rect { stroke: var(--bg); stroke-width: 2; }
+  #sf-live .badge text { font: 700 11px system-ui, sans-serif; fill: #fff; text-anchor: middle;
+                         dominant-baseline: central; }
+  .sf-hot.sf-mate .sf-glow { fill: var(--hover); }
+  #sf-run .groups { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--edge); font-size: 12px; }
+  #sf-run .groups:empty { display: none; }
+  #sf-run .groups div { display: flex; justify-content: space-between; gap: 16px; }
+  #sf-run .groups .failed { color: #dc2626; }
+  .sf-counts .name { font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted);
+                     margin-bottom: 2px; }
+</style>
+"""
+
+LIVE_BOX = """
+<div id="sf-run"><b>Waiting for the run…</b> <span class="muted"></span><div class="bar"><i></i></div><ul></ul>
+<div class="groups"></div><div class="notes"></div></div>
+"""
+
+# A rule's counts for the top of its panel, as HTML: `c` is its entry in a snapshot's "rules" (or undefined),
+# `started` once the run's Job stats are known. Kept apart from LIVE_JS so the tests can run it.
+COUNTS_JS = """
+const sfCounts = (c, started) => {
+  if (!started) return "Waiting for the run…";
+  if (!c || !c.total) return "No jobs in this run";
+  const rest = Math.max(0, c.total - c.done - c.running - c.queued - c.failed);
+  const bits = [`${c.done} of ${c.total} done`];
+  if (c.running) bits.push(`${c.running} running`);
+  if (c.queued) bits.push(`${c.queued} queued`);
+  if (rest) bits.push(`${rest} to come`);
+  if (c.failed) bits.push(`<span class="failed">${c.failed} failed</span>`);
+  if (c.retried) bits.push(`${c.retried} retried`);
+  return bits.join(" · ");
+};
+"""
+
+LIVE_JS = """
+<script>
+(() => {
+__COUNTS__
+  const G = __GEO__, NS = "http://www.w3.org/2000/svg";
+  const svg = document.querySelector("#map svg"), layer = document.createElementNS(NS, "g");
+  layer.id = "sf-live";
+  const back = svg.querySelector("rect"), halo = () => {    // the labels' halo is the map's own background
+    if (back) svg.style.setProperty("--sf-halo", getComputedStyle(back).fill);
+  };
+  halo();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", halo);
+  // a label close enough to its station that its halo would cut into the ring moves away, with the rest of its
+  // label (the name and tool lines), just far enough to clear it
+  const CLEAR = 9;                                 // ring: 6 outside the station; halo: 2.5 round the letters
+  const texts = [...svg.querySelectorAll(":scope > text")].map(t => ({t, b: t.getBBox()}));
+  const near = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  for (const st of Object.values(G.stations)) for (const [x0, y0, x1, y1] of st.boxes) {
+    const ring = {x: x0 - CLEAR, y: y0 - CLEAR, width: x1 - x0 + 2 * CLEAR, height: y1 - y0 + 2 * CLEAR};
+    for (const hit of texts.filter(o => near(o.b, ring))) {
+      const cy = hit.b.y + hit.b.height / 2, cx = hit.b.x + hit.b.width / 2;
+      const vertical = cy < y0 || cy > y1;          // above or below (a portrait map's labels are to the side)
+      const sign = vertical ? (cy < y0 ? -1 : 1) : (cx < x0 ? -1 : 1);
+      const group = [hit];                         // the label's other lines: stacked next to it, same side
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const o of texts) if (!group.includes(o) && group.some(g => near(o.b, {x: g.b.x - 4, y: g.b.y - 4,
+            width: g.b.width + 8, height: g.b.height + 8})) && (vertical ? Math.sign(o.b.y + o.b.height / 2 - (y0 + y1) / 2)
+            : Math.sign(o.b.x + o.b.width / 2 - (x0 + x1) / 2)) === sign) { group.push(o); grew = true; }
+      }
+      const b = hit.b, need = vertical ? (sign < 0 ? b.y + b.height - ring.y : ring.y + ring.height - b.y)
+                                       : (sign < 0 ? b.x + b.width - ring.x : ring.x + ring.width - b.x);
+      if (need <= 0) continue;
+      for (const g of group) {
+        const k = vertical ? "y" : "x";
+        g.t.setAttribute(k, +g.t.getAttribute(k) + sign * need);
+        g.b = g.t.getBBox();
+      }
+    }
+  }
+  svg.insertBefore(layer, document.getElementById("sf-hotspots"));
+  // the shades and tokens go just above the map's lines (drawn first, as one run of paths), under its stations
+  // and labels; the rings, on the layer above, go over the stations
+  const under = document.createElementNS(NS, "g"), kids = [...svg.children];
+  under.id = "sf-live-lines";
+  let k = kids.findIndex(e => e.tagName === "path");
+  while (k >= 0 && k + 1 < kids.length && kids[k + 1].tagName === "path") k++;
+  svg.insertBefore(under, k >= 0 ? kids[k].nextSibling : layer);
+  const el = (tag, attrs, parent = layer) => { const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+  // the part of a line between two lengths along it, as points
+  const slice = (pts, a, b) => {
+    const out = []; let run = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i], d = Math.hypot(bx - ax, by - ay);
+      const at = t => [ax + (bx - ax) * t, ay + (by - ay) * t];
+      if (d > 0 && run + d >= a && run <= b) {
+        if (!out.length) out.push(at(Math.max(0, (a - run) / d)));
+        if (run + d <= b) out.push([bx, by]); else { out.push(at((b - run) / d)); break; }
+      }
+      run += d;
+    }
+    return out;
+  };
+  // a stretch of line as an SVG path, its corners rounded as the map rounds them (radius from the whole line's
+  // segments), so the shade covers the line exactly at a bend
+  const rounded = (part, pts) => {
+    const len = (p, q) => Math.hypot(q[0] - p[0], q[1] - p[1]), same = (p, q) => len(p, q) < 0.01;
+    let d = "M" + part[0].join(",");
+    for (let k = 1; k < part.length - 1; k++) {
+      const i = pts.findIndex(p => same(p, part[k]));
+      if (i <= 0 || i >= pts.length - 1) { d += "L" + part[k].join(","); continue; }
+      const [p0, p1, p2] = [pts[i - 1], pts[i], pts[i + 1]], l1 = len(p0, p1), l2 = len(p1, p2);
+      if (!l1 || !l2) continue;
+      const r = Math.min(G.corner, l1 / 2, l2 / 2);
+      const a = [p1[0] - (p1[0] - p0[0]) / l1 * r, p1[1] - (p1[1] - p0[1]) / l1 * r];
+      const b = [p1[0] + (p2[0] - p1[0]) / l2 * r, p1[1] + (p2[1] - p1[1]) / l2 * r];
+      d += "L" + a.join(",") + "Q" + p1.join(",") + " " + b.join(",");
+    }
+    return d + "L" + part[part.length - 1].join(",");
+  };
+  const S = {};                                    // rule -> its drawn pieces
+  const shades = el("g", {}, under);
+  for (const [rule, st] of Object.entries(G.stations)) {
+    const marks = st.boxes.map(([x0, y0, x1, y1]) => {
+      const w = x1 - x0, h = y1 - y0, r = Math.min(w, h) / 2;
+      const fill = el("rect", {x: x0 + 3, y: y0 + 3, width: w - 6, height: h - 6, rx: r - 3, class: "fill"});
+      const ring = {x: x0 - 4, y: y0 - 4, width: w + 8, height: h + 8, rx: r + 4, pathLength: 100};
+      // the ring sits just outside the station, so it can go under the labels with the lines; a veil over the
+      // station fades it when its rule has no jobs
+      const track = el("rect", {...ring, class: "track"}, under);
+      const arc = el("rect", {...ring, class: "ring", "data-rule": rule}, under);
+      const veil = el("rect", {x: x0 - 1, y: y0 - 1, width: w + 2, height: h + 2, rx: r + 1, class: "veil"});
+      return {fill, track, arc, veil};
+    });
+    // each stretch of line to the next station starts dimmed, and lights up as this rule's jobs finish
+    const shade = st.hops.map(([line, a, b]) => el("path", {d: rounded(slice(G.lines[line].pts, a, b), G.lines[line].pts),
+      pathLength: 100, class: "shade", "stroke-width": G.width + 2, "stroke-dasharray": "0 0 100 0"}, shades));
+    S[rule] = {marks, shade, name: st.name, hops: st.hops};
+  }
+  // a station's look, from its rule's counts in a snapshot; `started` once the run's Job stats are known
+  const paint = (rule, c, started) => {
+    const s = S[rule];
+    const none = started && !c.total && !c.done && !c.running && !c.queued && !c.failed;
+    const state = none ? "none" :                 // nothing to do: up to date, or its rule isn't in this run
+      c.failed ? "failed" : c.running ? "running" : started && c.total && c.done >= c.total ? "done" :
+      c.done ? "partial" : "";                    // part done, waiting for more of what it needs
+    const queued = c.queued && !c.running && state !== "failed" && state !== "done";
+    const share = c.total ? Math.min(100, 100 * c.done / c.total) : 0;
+    const part = state === "failed" || state === "done" ? 100 : share;     // a failed station's ring is all red
+    for (const m of s.marks) {
+      m.fill.setAttribute("class", "fill " + state);
+      m.veil.setAttribute("class", "veil " + state);
+      m.track.setAttribute("class", "track " + (queued ? "queued" : state));
+      m.arc.setAttribute("class", "ring " + state);
+      m.arc.setAttribute("stroke-dasharray", state === "running" && part === 0 ? "0.01 100" : `${part} 100`);
+    }
+    const lit = state === "done" || state === "none" ? 100 : share;     // its line, only as far as its jobs are done
+    for (const p of s.shade) p.setAttribute("stroke-dasharray", `0 ${lit} 100 0`);
+  };
+  // a token runs along a line, from one length to another
+  const pointAt = (pts, len) => {
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i], d = Math.hypot(bx - ax, by - ay);
+      if (len <= d) return [ax + (bx - ax) * len / d, ay + (by - ay) * len / d];
+      len -= d;
+    }
+    return pts[pts.length - 1];
+  };
+  let live = 0;
+  const token = (line, a, b, delay) => {
+    if (live >= 120) return;                       // a burst of finishes: don't drown the map
+    live++;
+    setTimeout(() => {
+      const L = G.lines[line], dot = el("circle", {r: 7.5, fill: L.colour, class: "token"}, under);
+      const dur = Math.max(350, (b - a) / 0.22), t0 = performance.now();
+      const step = now => {
+        const t = Math.max(0, Math.min(1, (now - t0) / dur)), e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+        const [x, y] = pointAt(L.pts, a + (b - a) * e);
+        dot.setAttribute("cx", x); dot.setAttribute("cy", y);
+        if (t < 1) requestAnimationFrame(step); else { dot.remove(); live--; }
+      };
+      requestAnimationFrame(step);
+    }, delay);
+  };
+  const box = document.getElementById("sf-run");
+  // the map starts below the box's top line and bar, so they never cover it (its rows may, while jobs run)
+  const mapEl = document.getElementById("map"), bar = box.querySelector(".bar");
+  const clear = () => {
+    const h = Math.ceil(bar.getBoundingClientRect().bottom + 12) + "px";
+    if (mapEl.style.marginTop !== h) mapEl.style.marginTop = h;
+  };
+  new ResizeObserver(clear).observe(box);
+  clear();
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+  const clock = secs => { secs = Math.round(secs); const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60;
+    const ss = String(secs % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`; };
+  const status = (snap, lost) => {
+    const notes = [];
+    if (snap) {
+      const pct = snap.total ? Math.round(100 * snap.done / snap.total) : 0;
+      box.className = snap.failed || snap.ended === "failed" || snap.ended === "stopped" ? "failed" : "";
+      box.querySelector("b").textContent = snap.total ? `${snap.done} of ${snap.total} jobs (${pct}%)` : "Waiting for the run…";
+      const bits = [];
+      if (snap.total) {
+        // the whole run's jobs, each once: from the scheduler, or else what the log says was submitted
+        if (snap.from_scheduler) bits.push(`${snap.queued} queued`, `${snap.running} running`);
+        else {
+          if (snap.submitted) bits.push(`${snap.submitted} submitted`);
+          if (snap.running || !snap.submitted) bits.push(`${snap.running} running`);
+        }
+        if (snap.retried) bits.push(`${snap.retried} retried`);
+        if (snap.failed) bits.push(`${snap.failed} failed`);
+      }
+      if (snap.elapsed != null) bits.push(clock(snap.elapsed));
+      box.querySelector(".muted").textContent = bits.length ? " · " + bits.join(" · ") : "";
+      box.querySelector("i").style.width = pct + "%";
+      const busy = Object.entries(snap.rules).filter(([r, c]) => S[r] && (c.running || c.failed));   // queued only: its ring says so
+      box.querySelector("ul").innerHTML = busy.map(([r, c]) => `<li class="${c.failed ? "failed" : ""}"><span>${
+        esc(S[r].name)}</span><span>${c.done}/${c.total || "?"}${c.running ? ` · ${c.running} running` : ""}${
+        c.queued ? ` · ${c.queued} queued` : ""}${c.failed ? ` · ${c.failed} failed` : ""}</span></li>`).join("");
+      if (snap.off_map) notes.push(["", `${snap.off_map} job${snap.off_map === 1 ? "" : "s"} from rules not on the map`]);
+      if (snap.queue_note) notes.push(["", snap.queue_note]);
+      if (snap.connection) notes.push(["warn", "⚠ " + snap.connection]);
+      const ends = {finished: "The run finished", failed: "The run failed", stopped: "The run was stopped"};
+      if (snap.ended) notes.push(["end", ends[snap.ended] || "The run ended"]);
+    }
+    const rows = groupRows(snap);
+    box.querySelector(".groups").innerHTML = rows.length ? '<div class="muted">Group jobs</div>' + rows.join("") : "";
+    if (lost) notes.push(["warn", "⚠ " + lost]);
+    box.querySelector(".notes").innerHTML = notes.map(([k, t]) => `<p class="${k}">${esc(t)}</p>`).join("");
+  };
+  let prev = null, last = null;
+  const draw = snap => {
+    const started = snap.total > 0;                // before the Job stats table, every station is waiting
+    // none on the first snapshot, nor for a big jump (catching up on a log already written): that's not news
+    const rise = prev ? snap.done - prev.done : 0, news = rise > 0 && rise <= 40;
+    for (const [rule, c] of Object.entries(snap.rules)) {
+      if (!S[rule]) continue;
+      paint(rule, c, started);
+      const before = prev && prev.rules[rule], more = news && before ? c.done - before.done : 0;
+      for (let k = 0; k < more; k++)
+        for (const [line, a, b] of S[rule].hops) token(line, a, b, k * 400 / more);
+    }
+    prev = snap;
+    drawGroups(snap);
+    counts(snap);
+  };
+  // each panel starts with its rule's counts: kept up to date in the hidden panels, which hovering copies, and
+  // in the one showing
+  const panelRule = {};
+  for (const g of document.querySelectorAll(".sf-hot")) panelRule[g.dataset.panel] = g.dataset.rule;
+  const strip = parent => {
+    let s = parent.querySelector(":scope > .sf-counts");
+    if (!s) { s = document.createElement("div"); s.className = "sf-counts"; parent.prepend(s); }
+    return s;
+  };
+  const counts = snap => {
+    const started = !!(snap && snap.total), on = document.querySelector(".sf-hot.on");
+    for (const [pid, rule] of Object.entries(panelRule)) {
+      const html = `<div class="name">${esc(rule)}</div>` + sfCounts(snap && snap.rules[rule], started) +
+        groupLine(rule, snap);
+      const hidden = document.getElementById(pid);
+      if (hidden) { const s = strip(hidden); if (s.innerHTML !== html) s.innerHTML = html; }
+      if (on && on.dataset.panel === pid) {
+        const s = strip(document.getElementById("panel-body"));
+        if (s.innerHTML !== html) s.innerHTML = html;
+      }
+    }
+  };
+  // Job groups, as the run reveals them: a badge on each station of a group, a line in its panel, its group mates
+  // lit while it is open, and the group's jobs in the status box
+  const GROUP_COLOURS = ["#7c3aed", "#0f766e", "#be185d", "#4338ca", "#92400e", "#475569"];
+  let groupKey = "", groupInfo = {};               // group -> {tag, colour}
+  const ruleGroup = {}, badges = el("g", {});      // rule -> group; the badges, over the rings
+  const tags = names => {                          // a letter each: from the end of its name, if not taken
+    const used = new Set(), out = {};
+    for (const n of names) {
+      const letters = n.split("_").reverse().map(p => p[0] || "").concat([...n])
+        .map(c => c.toUpperCase()).filter(c => /[A-Z0-9]/.test(c));
+      let t = letters.find(c => !used.has(c)), k = 1;
+      while (!t) { if (!used.has(String(k))) t = String(k); k++; }
+      used.add(t); out[n] = t;
+    }
+    return out;
+  };
+  const overlaps = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  const blockers = G.labels.concat(...Object.values(G.stations).map(st => st.boxes));
+  const badgeAt = box => {                         // a corner of the station clear of labels and other stations
+    const [x0, y0, x1, y1] = box, w = 18, h = 16;
+    const spots = [[x1 - 6, y0 - 14], [x0 - 12, y0 - 14], [x1 - 6, y1 - 2], [x0 - 12, y1 - 2]];
+    return spots.find(([x, y]) => !blockers.some(o => o !== box && overlaps([x, y, x + w, y + h], o))) || spots[0];
+  };
+  const drawGroups = snap => {
+    const groups = (snap && snap.groups) || {}, names = Object.keys(groups).sort();
+    const key = JSON.stringify(names.map(n => [n, groups[n].rules]));
+    if (key === groupKey) return;
+    groupKey = key;
+    badges.replaceChildren();
+    for (const r in ruleGroup) delete ruleGroup[r];
+    const t = tags(names);
+    groupInfo = {};
+    names.forEach((n, i) => {
+      const info = groupInfo[n] = {tag: t[n], colour: GROUP_COLOURS[i % GROUP_COLOURS.length]};
+      for (const r of groups[n].rules) {
+        ruleGroup[r] = n;
+        for (const box of (G.stations[r] || {boxes: []}).boxes) {
+          const [x, y] = badgeAt(box), b = el("g", {class: "badge"}, badges);
+          el("rect", {x, y, width: 18, height: 16, rx: 4, fill: info.colour}, b);
+          el("text", {x: x + 9, y: y + 8}, b).textContent = info.tag;
+        }
+      }
+    });
+    lightMates();
+  };
+  const tag = n => { const info = groupInfo[n] || {tag: "?", colour: GROUP_COLOURS[5]};
+    return `<span class="sf-tag" style="background:${info.colour}">${esc(info.tag)}</span>`; };
+  const groupLine = (rule, snap) => {
+    const n = ruleGroup[rule], g = n && snap && snap.groups[n];
+    if (!g) return "";
+    const mates = g.rules.filter(r => r !== rule).map(r => `<b>${esc(S[r] ? S[r].name : r)}</b>`);
+    const others = g.partial ? (mates.length ? ", and maybe others" : " other rules") : "";
+    const text = mates.length || others ? `Runs in group jobs with ${mates.join(", ")}${others}` : "Runs in group jobs";
+    return `<div class="grp">${tag(n)} ${text} (group ${esc(n)})</div>`;
+  };
+  const lightMates = () => {                       // the open station's group mates, lit
+    const on = document.querySelector(".sf-hot.on"), n = on && ruleGroup[on.dataset.rule];
+    for (const h of document.querySelectorAll(".sf-hot")) {
+      const want = !!n && h !== on && ruleGroup[h.dataset.rule] === n;
+      if (h.classList.contains("sf-mate") !== want) h.classList.toggle("sf-mate", want);
+    }
+  };
+  new MutationObserver(lightMates).observe(document.getElementById("sf-hotspots"),
+                                           {subtree: true, attributes: true, attributeFilter: ["class"]});
+  const groupRows = snap => Object.keys((snap && snap.groups) || {}).sort().map(n => {
+    const g = snap.groups[n], bits = [];
+    if (g.finished) bits.push(`${g.finished} finished`);
+    if (g.running) bits.push(`${g.running} running`);
+    if (g.queued) bits.push(`${g.queued} queued`);
+    if (g.failed) bits.push(`<span class="failed">${g.failed} failed</span>`);
+    if (!bits.length) bits.push(`${g.submitted} submitted`);
+    return `<div><span>${tag(n)} ${esc(n)}</span><span>${bits.join(" · ")}</span></div>`;
+  });
+  counts(null);
+  // Show code, in a pinned panel's buttons; each station opens with its code hidden
+  const panel = document.getElementById("panel"), code = document.createElement("button");
+  code.type = "button"; code.id = "panel-code"; code.textContent = "Show code";
+  code.title = "Show the rule's code";
+  document.getElementById("panel-tools").prepend(code);
+  const showCode = on => {
+    panel.classList.toggle("code", on);
+    code.textContent = on ? "Hide code" : "Show code";
+    if (!on || panel.style.display !== "block") return;
+    const r = panel.getBoundingClientRect(), pad = 12;      // grown with its code: keep it on the screen
+    if (r.right > innerWidth - pad) panel.style.left = Math.max(pad, innerWidth - pad - r.width) + "px";
+    if (r.bottom > innerHeight - pad) panel.style.top = Math.max(pad, innerHeight - pad - r.height) + "px";
+  };
+  code.addEventListener("click", e => { e.stopPropagation(); showCode(!panel.classList.contains("code")); });
+  new MutationObserver(() => showCode(false)).observe(document.getElementById("panel-body"), {childList: true});
+  const poll = async () => {
+    let lost = null;
+    try {
+      const r = await fetch("state", {cache: "no-store"});
+      if (!r.ok) throw new Error(r.statusText);
+      last = await r.json();
+      draw(last);
+    } catch (e) { lost = "lost the connection to the slitherflow server"; }
+    status(last, lost);
+    setTimeout(poll, 500);
+  };
+  poll();
+})();
+</script>
+"""

@@ -1,0 +1,71 @@
+# Follow a run live
+
+`slitherflow live` draws your map in the browser and follows a Snakemake run on it as it happens. Each station shows how far its rule has got, the lines light up as work moves along them, and a dot runs from station to station each time a job finishes. A box shows jobs done, queued and running, any failures, and how long the run has taken. Everything the [`--html` page](interactive.md) does (zoom, links to a step, the `?` help) still works, except that pointing at a station shows its rule's jobs rather than its code: how many are done, running, queued, still to come and failed. Click the station to keep its panel open, then **Show code** to see the rule. The spec's `footnote:` is left off, as it was written for the static map.
+
+If your run uses [job groups](https://snakemake.readthedocs.io/en/stable/executing/grouping.html), the map learns them as the run goes: the stations of a group get the same lettered badge, pointing at one lights up the rest, and the box counts each group's cluster jobs (finished, running, queued, failed). Without `squeue`, a group job counts as finished once the log shows its jobs finishing. Snakemake doesn't say how many group jobs a run will have, so there is no total. SLURM cuts a long list of a group's rules short; the map fills in the rest as the group's jobs finish, and until then a panel says "and maybe others".
+
+| Station | Meaning |
+|---|---|
+| Empty | Nothing has happened yet |
+| Dashed grey ring | Jobs are queued, none running (SLURM only) |
+| Pulsing amber ring | A job is running. The ring fills as jobs finish |
+| Steady amber ring | Some jobs are done and none is running |
+| Green | All its jobs are done |
+| Faded | Its rule has no jobs in this run: its outputs are up to date, or the map names a rule the run doesn't have (check the station's `rule:` key) |
+| Red | A job failed and wasn't retried |
+
+You need a spec first, as for any map (see the [quick start](../quickstart.md)), and a Snakemake run to follow: start it, then start `live` on its log. `live` only watches: it never changes your pipeline, installs anything on the cluster, or needs a flag added to your Snakemake command.
+
+## Follow a run on this computer
+
+```shell
+slitherflow live my-pipeline_subway.yaml --log latest --project ~/my-pipeline
+```
+
+`--log` takes a log file, or `latest`, the newest `.snakemake/log/*.snakemake.log` in the project. `--project` is your copy of the pipeline, used for the rule code on the page; it defaults to the spec's folder. You can start `live` while the run is under way: it reads the log so far and then follows it. To follow another run, start the command again.
+
+Press Ctrl-C to stop. `--port N` and `--no-browser` work as for `preview`.
+
+## Follow a run on a cluster
+
+```shell
+slitherflow live my-pipeline_subway.yaml --log ssh://cluster/path/to/pipeline
+```
+
+After `ssh://[user@]host[:port]/` comes the path of a log file, or of a pipeline folder (its newest log is used). A path under your home folder on the cluster starts with `~`: `ssh://cluster/~/my-pipeline`.
+
+slitherFlow uses your own `ssh`, so your keys, agent and `~/.ssh/config` apply. Give the cluster a `Host` entry so the short name works:
+
+```
+Host cluster
+    HostName login.cluster.example.edu
+    User your-username
+```
+
+You log in once, at startup, in the terminal. slitherFlow opens one shared connection and sends everything through it (reading the log, asking the scheduler), so a password or two-factor prompt does not come back on every check. If your `~/.ssh/config` sets both `ControlPath` (to anything but `none`) and `ControlMaster` (to anything but `no`) for the host, slitherFlow uses your shared connection instead of opening its own; with only one of the two set, it opens its own. On Windows, whose ssh cannot share a connection, each command logs in on its own (reading the log, then each scheduler check), so set up an ssh key or agent first to avoid being asked every time.
+
+If the connection drops, the box says so and slitherFlow reconnects and carries on from where it was. If the shared connection itself had to be reopened, you may be asked to log in again in the terminal; the box keeps its warning until the connection is back. Commands on the cluster run under `sh`, so any login shell (bash, zsh, tcsh, fish) works.
+
+## SLURM: queued and running
+
+On SLURM, the log doesn't say which jobs are waiting and which are running, so slitherFlow asks `squeue` for the run's jobs (run where the log is: on the cluster, over SSH). Queued jobs show as a dashed ring and "queued" in the box. With the default `--scheduler auto` this happens when the log has a `SLURM run ID:` line. The box's queued and running counts are SLURM jobs, so a job group counts once. Use `--scheduler slurm` to insist on it, or `--scheduler none` to turn it off. If `squeue` can't be run, slitherFlow says so in the box and carries on without it. Without `squeue`, the box shows how many jobs have been submitted and haven't finished yet (again, a job group counts once), and a station's ring only pulses for a job the log names as started.
+
+To go easy on the scheduler it asks once every 20 seconds. Change that with `--queue-interval SECONDS`; values below 15 are raised to 15.
+
+## Following a controller job's log
+
+If you run Snakemake itself as a cluster job, give `--log` the console log of that job (the file its output goes to) instead of Snakemake's own. These repeat every message with a prefix such as `INFO:snakemake.logging:`; slitherFlow ignores the repeats, so both kinds of log work.
+
+## What it can't show
+
+- **Real dependencies.** Dots follow the lines drawn on your map, not Snakemake's job graph.
+- **Code for rules from modules.** A rule that comes from a `module` has no code on the page. Its station still shows progress, and pointing at it shows its job counts, as long as the station's name or its `rule:` key matches the rule.
+- **Jobs of rules that aren't on the map.** They count in the totals, and the box says how many there are, but nothing is drawn for them.
+- **Schedulers other than SLURM.** Without one, the box counts submitted jobs, not queued and running ones.
+- **A second run.** Start the command again for a new run.
+
+A job that Snakemake retries (`--retries`) isn't a failure: its station stays amber and the box counts it as retried.
+
+When the run ends, the box says whether it finished, failed, or was stopped (Ctrl-C or a kill of Snakemake).
+
+<!-- A screenshot of a live map could go here. -->

@@ -21,6 +21,7 @@ slitherFlow turns a Snakemake pipeline into a subway-map figure, like the nf-cor
 - **Keeps the map as plain YAML**, with a live preview in your browser while you edit
 - **Draws SVG, PNG and PDF**, light or dark, across the page or down it
 - **Shows the code behind each step** on an [interactive page](https://mikemartinez99.github.io/slitherFlow/guide/interactive/)
+- **Follows a run live** on its map, on this computer or a cluster: [`slitherflow live`](https://mikemartinez99.github.io/slitherFlow/guide/live/)
 
 ## Installation
 

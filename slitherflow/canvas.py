@@ -17,6 +17,7 @@ class Canvas:
         self.auto_dark = auto_dark
         self.out = []
         self.texts, self.icons, self.lines, self.stations = [], [], [], []
+        self.line_colours = []    # the colour of each of `lines`, for the live map
         self.terminus = None      # desc of the terminus pill, if the map has one
         self.trunk_y = None       # y of row 0, so tools such as the preview can turn a y back into a row
         self.portrait = False     # True if the map flows down the page: then row 0 is at x = trunk_y + offset[0]
@@ -83,6 +84,7 @@ class Canvas:
         self.out.append(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{lw}" '
                         f'stroke-linecap="round" stroke-linejoin="round"{da}/>')
         self.lines.append((pts, desc))
+        self.line_colours.append(color)
         for x, y in pts:
             self._extend(x - lw, y - lw, x + lw, y + lw)
 

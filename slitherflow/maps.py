@@ -75,13 +75,13 @@ class Map:
         with_code = [name for name, rule in found.values() if rule]
         return with_code, [name for name, rule in found.values() if not rule], missing
 
-    def html(self, project, sources=None):
+    def html(self, project, sources=None, every_station=False):
         """The map as a self-contained HTML page: hovering over a station shows its rule from the Snakemake
         project at `project` (a folder holding the Snakefile, or workflow/Snakefile). With `repo:` in the spec, each
         file:line links to the code in the repository; a `repo:` that isn't a web address raises ValueError. Files
         outside the project (a `script:` or a linked .smk) are left out without a word: see `rule_sources`."""
         return html_page(self, rule_sources(project) if sources is None else sources, self.title,
-                         self.spec.get("theme", DEFAULT_THEME), source_link(self.spec.get("repo"), project))
+                         self.spec.get("theme", DEFAULT_THEME), source_link(self.spec.get("repo"), project), every_station)
 
     @property
     def title(self):

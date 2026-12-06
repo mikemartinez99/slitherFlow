@@ -1,0 +1,326 @@
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import time
+
+import pytest
+
+from slitherflow import follow
+from slitherflow.follow import LocalLog, RemoteLog, open_log
+
+FAKESSH = os.path.join(os.path.dirname(__file__), "data", "fakessh")
+
+
+@pytest.fixture
+def fake_ssh(monkeypatch, tmp_path):
+    if os.name == "nt":
+        pytest.skip("the fake ssh is a bash script")
+    calls = tmp_path / "fakessh.log"
+    calls.write_text("")
+    monkeypatch.setattr(follow, "SSH", [FAKESSH])
+    monkeypatch.setenv("FAKESSH_LOG", str(calls))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    return calls
+
+
+@pytest.fixture
+def remote_project(tmp_path):
+    logs = tmp_path / "proj dir" / ".snakemake" / "log"
+    logs.mkdir(parents=True)
+    old, new = logs / "old.snakemake.log", logs / "new.snakemake.log"
+    old.write_text("old\n")
+    new.write_text("new\n")
+    os.utime(old, (1, 1))
+    return tmp_path / "proj dir", new
+
+
+@pytest.fixture(autouse=True)
+def no_stray_processes(tmp_path):
+    """Fails a test that leaves a process (a tail, an ssh) running whose command line mentions its tmp_path."""
+    yield
+    if os.name == "nt":                  # no pgrep
+        return
+    for _ in range(40):
+        found = subprocess.run(["pgrep", "-fl", str(tmp_path)], stdout=subprocess.PIPE).stdout
+        if not found:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"left running: {found.decode()}")
+
+
+@pytest.fixture
+def opened(no_stray_processes):          # set up after the guard, so it is torn down (closed) before it checks
+    logs = []
+    yield logs.append
+    for log in logs:
+        log.close()
+
+
+def read_until(log, want, seconds=10):
+    got, end = b"", time.time() + seconds
+    while len(got) < len(want) and time.time() < end:
+        got += log.read()
+        time.sleep(0.02)
+    return got
+
+
+def test_local_log_reads_only_new_bytes(tmp_path):
+    p = tmp_path / "a.snakemake.log"
+    log = LocalLog(p)
+    assert log.read() == b""                      # not created yet
+    p.write_bytes(b"one\n")
+    assert log.read() == b"one\n"
+    with open(p, "ab") as f:
+        f.write(b"two\n")
+    assert log.read() == b"two\n"
+    assert log.status is None
+    log.close()
+
+
+def test_local_run(tmp_path):
+    log = LocalLog(tmp_path / "x")
+    assert log.run("printf '\\377ok'") == "�ok"
+    with pytest.raises(Exception):
+        log.run("exit 3")
+
+
+def test_open_log_local(tmp_path):
+    p = tmp_path / "a.snakemake.log"
+    with pytest.raises(SystemExit, match="nope"):
+        open_log(str(tmp_path / "nope"), ".")
+    p.write_text("x")
+    assert isinstance(open_log(str(p), "."), LocalLog)
+
+
+def test_open_log_latest(tmp_path):
+    with pytest.raises(SystemExit, match="no Snakemake log"):
+        open_log("latest", str(tmp_path))
+    logs = tmp_path / ".snakemake" / "log"
+    logs.mkdir(parents=True)
+    a, b = logs / "a.snakemake.log", logs / "b.snakemake.log"
+    a.write_text("a")
+    b.write_text("b")
+    os.utime(a, (1, 1))
+    assert open_log("latest", str(tmp_path)).path == b
+
+
+def test_ssh_url_with_a_project_finds_the_newest_log(fake_ssh, remote_project, opened):
+    proj, newest = remote_project
+    log = RemoteLog(f"ssh://cluster{proj}")
+    opened(log)
+    assert str(log) == "cluster:" + str(newest)
+    first = [l for l in fake_ssh.read_text().splitlines() if not l.startswith("-G")][0]
+    assert "ls -t" in first
+    assert read_until(log, b"new\n") == b"new\n"
+
+
+def test_ssh_user_and_explicit_log(fake_ssh, remote_project, opened):
+    _, newest = remote_project
+    log = RemoteLog(f"ssh://me@cluster:2222{newest}")
+    opened(log)
+    assert str(log) == f"me@cluster:{newest}"
+    assert read_until(log, b"new\n") == b"new\n"
+    assert "-p 2222" in fake_ssh.read_text()
+
+
+def test_ssh_home_folder(fake_ssh, tmp_path, opened):
+    logs = tmp_path / "home" / "proj dir" / ".snakemake" / "log"
+    logs.mkdir(parents=True)
+    (logs / "r.snakemake.log").write_text("hi\n")
+    log = RemoteLog("ssh://h/~/proj%20dir")
+    opened(log)
+    probe = next(l for l in fake_ssh.read_text().splitlines() if "ls -t" in l)
+    assert shlex.split(probe)[-3:-1] == ["sh", "-c"]               # under sh, whatever the login shell
+    assert "ls -t ~/'proj dir'/.snakemake/log/*.snakemake.log" in shlex.split(probe)[-1]
+    assert read_until(log, b"hi\n") == b"hi\n"
+
+
+def test_remote_quoting():
+    assert follow._remote("~/proj dir/x") == "~/'proj dir/x'"
+    assert follow._remote("/a b/c") == "'/a b/c'"
+    assert follow._remote("/plain") == "/plain"
+
+
+def test_every_call_shares_one_connection(fake_ssh, remote_project, opened):
+    proj, _ = remote_project
+    log = RemoteLog(f"ssh://cluster{proj}")
+    opened(log)
+    read_until(log, b"new\n")
+    assert log.run("echo hello") == "hello\n"
+    log.close()
+    lines = [l for l in fake_ssh.read_text().splitlines() if "ControlPath" in l]
+    paths = {re.search(r"ControlPath=(\S+)", l).group(1) for l in lines}
+    assert len(lines) >= 4 and len(paths) == 1
+    for opt in ("ControlMaster=auto", "ControlPersist=600", "ServerAliveInterval=30"):
+        assert all(opt in l for l in lines)
+    assert any("-O exit" in l for l in lines)
+    assert not os.path.exists(os.path.dirname(paths.pop()))
+
+
+def test_no_shared_connection_where_ssh_cannot_share(fake_ssh, remote_project, monkeypatch, opened):
+    monkeypatch.setattr(follow, "SHARE", False)          # as on Windows
+    proj, new = remote_project
+    log = RemoteLog(f"ssh://cluster{proj}")
+    opened(log)
+    assert read_until(log, b"new\n") == b"new\n"
+    log.close()
+    calls = fake_ssh.read_text()
+    assert "Control" not in calls and "-O " not in calls and "-G" not in calls
+
+
+def test_users_own_controlpath_wins(fake_ssh, tmp_path, monkeypatch, opened):
+    fake = tmp_path / "ssh2"
+    fake.write_text(f'#!/bin/bash\n[ "$1" = -G ] && {{ echo "controlmaster auto"; echo "controlpath /mine/%C"; '
+                    f'exit 0; }}\nexec {FAKESSH} "$@"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(follow, "SSH", [str(fake)])
+    f = tmp_path / "a.log"
+    f.write_text("x")
+    log = RemoteLog(f"ssh://h{f}")
+    opened(log)
+    log.run("true")
+    assert "ControlPath" not in fake_ssh.read_text()
+
+
+@pytest.mark.parametrize("settings", ["controlmaster false\ncontrolpath /mine/%C",       # ssh -G's unset master
+                                      "controlmaster no\ncontrolpath /mine/%C",
+                                      "controlmaster auto\ncontrolpath none",
+                                      "controlmaster auto"])
+def test_users_controlpath_without_a_master_is_not_enough(fake_ssh, tmp_path, monkeypatch, opened, settings):
+    fake = tmp_path / "ssh2"
+    fake.write_text(f'#!/bin/bash\n[ "$1" = -G ] && {{ printf "%s\\n" {shlex.quote(settings)}; exit 0; }}\n'
+                    f'exec {FAKESSH} "$@"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(follow, "SSH", [str(fake)])
+    f = tmp_path / "a.log"
+    f.write_text("x")
+    opened(RemoteLog(f"ssh://h{f}"))
+    assert "ControlPath=" in fake_ssh.read_text()                 # ours, not theirs
+
+
+def test_reconnects_and_resumes(fake_ssh, tmp_path, opened):
+    f = tmp_path / "r.snakemake.log"
+    f.write_text("abc\n")
+    log = RemoteLog(f"ssh://h{f}", backoff=0.1)
+    opened(log)
+    assert read_until(log, b"abc\n") == b"abc\n"
+    log._proc.kill()
+    seen = set()
+    with open(f, "a") as fh:
+        fh.write("def\n")
+    got, end = b"", time.time() + 10
+    while got != b"def\n" and time.time() < end:
+        got += log.read()
+        seen.add(log.status)
+        time.sleep(0.02)
+    assert got == b"def\n"
+    time.sleep(0.2)
+    assert log.status is None
+    assert any(s and "lost the connection to h" in s for s in seen)
+
+
+def test_status_clears_on_a_quiet_log_after_reconnect(fake_ssh, tmp_path, opened):
+    f = tmp_path / "r.snakemake.log"
+    f.write_text("abc\n")
+    log = RemoteLog(f"ssh://h{f}", backoff=0.1, settle=0.5)
+    opened(log)
+    assert read_until(log, b"abc\n") == b"abc\n"
+    log._proc.kill()
+    end = time.time() + 10
+    while not log.status and time.time() < end:
+        time.sleep(0.02)
+    assert "reconnecting" in log.status
+    while log.status and time.time() < end:
+        time.sleep(0.02)
+    assert log.status is None and log.read() == b""
+
+
+def test_a_reconnect_waiting_at_a_login_keeps_its_warning(fake_ssh, tmp_path, monkeypatch, opened):
+    fake = tmp_path / "ssh2"                     # the shared connection is not back: `-O check` fails
+    fake.write_text(f'#!/bin/bash\n[[ " $* " == *" -O check "* ]] && exit 1\nexec {FAKESSH} "$@"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(follow, "SSH", [str(fake)])
+    f = tmp_path / "r.snakemake.log"
+    f.write_text("abc\n")
+    log = RemoteLog(f"ssh://h{f}", backoff=0.1, settle=0.1)
+    opened(log)
+    assert read_until(log, b"abc\n") == b"abc\n"
+    log._proc.kill()
+    end = time.time() + 10
+    while not log.status and time.time() < end:
+        time.sleep(0.02)
+    assert "log in" in log.status and "terminal" in log.status
+    time.sleep(0.6)
+    assert log.status and "reconnecting" in log.status
+    with open(f, "a") as fh:                     # bytes arriving show it is back
+        fh.write("def\n")
+    assert read_until(log, b"def\n") == b"def\n"
+    assert log.status is None
+
+
+@pytest.mark.skipif(not os.path.exists("/bin/csh"), reason="no csh here")
+def test_remote_commands_work_under_a_csh_login_shell(fake_ssh, remote_project, tmp_path, monkeypatch, opened):
+    fake = tmp_path / "ssh2"     # ssh hands the command to the login shell: here csh, but for the tail (a plain
+    fake.write_text(open(FAKESSH).read().replace(     # command; csh would not exec it, leaving it behind in a test)
+        'exec bash -c "$*"', 'case "$*" in "tail "*) exec bash -c "$*" ;; *) exec /bin/csh -f -c "$*" ;; esac'))
+    fake.chmod(0o755)
+    monkeypatch.setattr(follow, "SSH", [str(fake)])
+    proj, newest = remote_project
+    log = RemoteLog(f"ssh://cluster{proj}")
+    opened(log)
+    assert str(log) == "cluster:" + str(newest)
+    assert read_until(log, b"new\n") == b"new\n"
+    assert log.run("echo a; echo b") == "a\nb\n"
+
+
+def test_control_path_is_short_enough_for_ssh(fake_ssh, tmp_path, opened):
+    f = tmp_path / "r.log"
+    f.write_text("a")
+    log = RemoteLog(f"ssh://h{f}")
+    opened(log)
+    assert len(log._dir) + 1 + 40 + 17 < 104
+
+
+def test_close_stops_everything(fake_ssh, tmp_path):
+    f = tmp_path / "r.log"
+    f.write_text("a")
+    log = RemoteLog(f"ssh://h{f}")
+    read_until(log, b"a")
+    log.close()
+    assert not log._thread.is_alive()
+    assert log._proc.poll() is not None
+
+
+@pytest.mark.parametrize("url", ["ssh://", "ssh://host", "ssh://host/", "ssh:///path", "ssh://[x/p",
+                                 "ssh://host:port/p", "ssh://-oProxyCommand=x/p", "ssh://-oX@host/p"])
+def test_bad_urls_exit_with_a_message(url):
+    with pytest.raises(SystemExit, match="ssh://host/path"):
+        open_log(url, ".")
+
+
+@pytest.mark.parametrize("ssh", [["/no/such/ssh"], []])
+def test_a_missing_ssh_exits_with_a_message(monkeypatch, tmp_path, ssh):
+    monkeypatch.setattr(follow, "SSH", ssh)
+    private = tmp_path / "private"
+    monkeypatch.setattr(follow, "_private_dir", lambda: (private.mkdir(), str(private))[1])
+    with pytest.raises(SystemExit, match="could not run ssh"):
+        RemoteLog("ssh://cluster/runs/a.log")
+    assert not private.exists()
+
+
+def test_ssh_log_file_with_any_name_is_followed_directly(fake_ssh, tmp_path, opened):
+    out = tmp_path / "logs" / "slurm-123.out"
+    out.parent.mkdir()
+    out.write_text("console\n")
+    log = RemoteLog(f"ssh://cluster{out}")
+    opened(log)
+    assert str(log) == f"cluster:{out}"
+    assert read_until(log, b"console\n") == b"console\n"
+
+
+def test_ssh_missing_path_exits_with_a_message(fake_ssh, tmp_path):
+    with pytest.raises(SystemExit, match="no such log or folder"):
+        RemoteLog(f"ssh://cluster{tmp_path}/nope.out")
