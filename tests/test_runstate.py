@@ -176,6 +176,17 @@ def test_overall_counts_come_from_the_scheduler_when_it_answers():
     assert (snap["submitted"], snap["from_scheduler"]) == (1, False)
 
 
+def test_a_local_job_runs_alongside_the_scheduler_counts():
+    """A localrule runs on the head node, so squeue never lists it: it still counts as running."""
+    s = RunState({"star_align", "plots"})
+    s.apply([{"t": "start", "job": "1", "rule": "star_align"},
+             {"t": "submitted", "job": "1", "external": "4100001"},
+             {"t": "start", "job": "2", "rule": "plots"}], received=T0)
+    s.set_queue({"star_align": {"queued": 0, "running": 1}}, None, {"queued": 0, "running": 1})
+    snap = s.snapshot(now=T0)
+    assert snap["rules"]["plots"]["running"] == 1 and snap["rules"]["star_align"]["running"] == 1
+    assert (snap["running"], snap["from_scheduler"]) == (2, True)
+
 # ---- job groups ----------------------------------------------------------------------------------------------
 GROUP_STATS = """\
 Job stats:

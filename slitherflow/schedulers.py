@@ -15,6 +15,8 @@
 import shlex
 import subprocess
 
+RUNNING = {"RUNNING", "CONFIGURING", "COMPLETING"}      # given its nodes; PENDING, SUSPENDED and the REQUEUE
+                                                        # states are still waiting to run
 FAILURES = (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired)
 
 
@@ -43,7 +45,7 @@ class Slurm:
             if len(parts) < 3:
                 continue
             job, state, comment = (x.strip() for x in parts)
-            key = "queued" if state == "PENDING" else "running"
+            key = "running" if state in RUNNING else "queued"
             totals[key] += 1
             group, listed, partial = read_job_name(comment, names)
             jobs[job] = {"state": key, "group": group, "rules": listed, "partial": partial}

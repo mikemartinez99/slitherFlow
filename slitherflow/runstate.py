@@ -185,7 +185,7 @@ class RunState:
         failed_by_rule, running_by_rule = {}, {}
         for rule in self.failed.values():
             failed_by_rule[rule] = failed_by_rule.get(rule, 0) + 1
-        for job in self.running:
+        for job in (self.running if self.queue is None else self._local_running()):
             rule = self.job_rule.get(job)
             running_by_rule[rule] = running_by_rule.get(rule, 0) + 1
         rules = {}
@@ -194,7 +194,7 @@ class RunState:
             rules[rule] = {
                 "total": self.totals.get(rule, 0),
                 "done": self.done.get(rule, 0),
-                "running": q.get("running", 0) if self.queue is not None else running_by_rule.get(rule, 0),
+                "running": q.get("running", 0) + running_by_rule.get(rule, 0),    # squeue's, and any run here
                 "queued": q.get("queued", 0) if self.queue is not None else 0,
                 "failed": failed_by_rule.get(rule, 0),
                 "retried": self.retried.get(rule, 0),
@@ -227,10 +227,14 @@ class RunState:
                       "failed": len(failed)}
         return out
 
+    def _local_running(self):
+        """Jobs running here, not sent to a scheduler (a localrule on a cluster run): squeue never lists them."""
+        return set() if self.ended is not None else self.running - set(self.submitted)
+
     def _overall(self):
         if self.queue is not None and self.queue_totals is not None:
-            return {"queued": self.queue_totals["queued"], "running": self.queue_totals["running"],
+            return {"queued": self.queue_totals["queued"],
+                    "running": self.queue_totals["running"] + len(self._local_running()),
                     "submitted": 0, "from_scheduler": True}
-        over = self.ended is not None
-        return {"queued": 0, "running": 0 if over else len(self.running - set(self.submitted)),
-                "submitted": 0 if over else len(self.submitted), "from_scheduler": False}
+        return {"queued": 0, "running": len(self._local_running()),
+                "submitted": 0 if self.ended is not None else len(self.submitted), "from_scheduler": False}

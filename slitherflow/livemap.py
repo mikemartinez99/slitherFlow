@@ -17,7 +17,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-from .follow import LocalLog, open_log
+from .follow import open_log
 from .interactive import match_rules, rule_sources
 from .maps import draw, load_spec
 from .runlog import LogReader

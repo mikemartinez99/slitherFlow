@@ -35,6 +35,12 @@ def test_counts_from_squeue():
     assert note is None
 
 
+def test_only_a_job_on_a_node_counts_as_running():   # held, requeued or suspended jobs are waiting
+    out = "".join(f"{i}|{state}|rule_summarise\n" for i, state in enumerate(
+        ["RUNNING", "COMPLETING", "CONFIGURING", "SUSPENDED", "REQUEUE_HOLD", "REQUEUED", "PENDING"]))
+    counts, _, totals, _ = Slurm("RUN", lambda cmd: out, RULES).poll()
+    assert counts["summarise"] == {"queued": 4, "running": 3} and totals == {"queued": 4, "running": 3}
+
 def test_totals_count_each_slurm_job_once():        # a group job is one job, and off-map jobs count too
     out = ("1|PENDING|rule_per_sample_index_bam_shrink_bam\n2|RUNNING|rule_per_sample_index_bam_shrink_bam\n"
            "3|RUNNING|rule_tidy_up\n4|PENDING|rule_tidy_up\n5|PENDING|\n")
