@@ -70,13 +70,13 @@ def test_no_jobs_gives_empty_counts():
 def test_the_squeue_command():
     seen = []
     Slurm("RUN-ID", lambda cmd: seen.append(cmd) or "", RULES).poll()
-    assert seen == ["squeue --name RUN-ID -h -o '%i|%T|%k'"]
+    assert seen == ["squeue --name RUN-ID -h -o '%i|%T|%C|%m|%l|%M|%r|%k'"]
 
 
 def test_the_run_id_is_quoted():
     seen = []
     Slurm("RUN ID;rm", lambda cmd: seen.append(cmd) or "", RULES).poll()
-    assert seen == ["squeue --name 'RUN ID;rm' -h -o '%i|%T|%k'"]
+    assert seen == ["squeue --name 'RUN ID;rm' -h -o '%i|%T|%C|%m|%l|%M|%r|%k'"]
 
 
 @pytest.mark.parametrize("error", [
@@ -165,5 +165,89 @@ def test_a_cut_short_group_job_counts_for_the_rules_cut_off():
     counts, _, totals, jobs = Slurm("RUN", lambda cmd: out, GROUP_RULES).poll(GROUP_RULES, groups)
     assert set(counts) == {"count_reads", "index_bam", "shrink_bam"}     # not align_reads: it sorts first
     assert totals == {"queued": 0, "running": 1}
-    assert jobs == {"7": {"state": "running", "group": "per_sample", "rules": ["count_reads", "index_bam"],
-                          "partial": True}}
+    assert {k: jobs["7"][k] for k in ("state", "group", "rules", "partial")} == {
+        "state": "running", "group": "per_sample", "rules": ["count_reads", "index_bam"], "partial": True}
+
+
+# ---- requests, times and usage -------------------------------------------------------------------------------
+from slitherflow.schedulers import parse_duration, parse_mem  # noqa: E402
+
+G, M = 1024 ** 3, 1024 ** 2
+
+
+def test_parse_mem():
+    assert parse_mem("") is None and parse_mem("0") == 0
+    assert parse_mem("4000M") == 4000 * M and parse_mem("4G") == 4 * G
+    assert parse_mem("1.5T") == int(1.5 * 1024 * G) and parse_mem("512K") == 512 * 1024
+    assert parse_mem("16000Mn") == 16000 * M and parse_mem("2000Mc") == 2000 * M
+    assert parse_mem("7500") == 7500 * M          # SLURM's bare numbers are MB
+
+
+def test_parse_duration():
+    assert parse_duration("2-03:04:05") == 183845 and parse_duration("1:12:03") == 4323
+    assert parse_duration("05:06.5") == 306.5 and parse_duration("1-00:00:00") == 86400
+    assert parse_duration("UNLIMITED") is None and parse_duration("INVALID") is None
+    assert parse_duration("") is None and parse_duration("Partition_Limit") is None
+
+
+def test_squeue_extra_columns():
+    out = "7|RUNNING|8|32G|4:00:00|1:12:03|None|rule_summarise|odd\n8|PENDING|2|4000M|1:00:00|0:00|Priority|rule_summarise\n"
+    _, _, _, jobs = Slurm("RUN", lambda cmd: out, RULES).poll()
+    j = jobs["7"]
+    assert (j["cpus"], j["mem"], j["limit"], j["elapsed"], j["slurm_state"]) == (8, 32 * G, 14400, 4323, "RUNNING")
+    assert j["reason"] is None and jobs["8"]["reason"] == "Priority" and jobs["8"]["state"] == "queued"
+
+
+def test_the_squeue_command_asks_for_the_extra_columns():
+    seen = []
+    Slurm("RUN", lambda cmd: seen.append(cmd) or "", RULES).poll()
+    assert "'%i|%T|%C|%m|%l|%M|%r|%k'" in seen[0]
+
+
+SACCT = """\
+100|COMPLETED|00:52:00|04:00:00|8|32G||
+100.batch|COMPLETED|00:52:00||8||20G|01:00:00
+100.extern|COMPLETED|00:52:00||8||1M|00:00:01
+100.0|COMPLETED|00:30:00||8||21G|02:00:00
+101|OUT_OF_MEMORY|00:10:00|04:00:00|8|32G||
+101.batch|OUT_OF_MEMORY|00:10:00||8||32G|00:20:00
+"""
+
+
+def test_sacct_steps_fold_into_their_job():
+    calls = []
+    run = lambda cmd: calls.append(cmd) or (SACCT if cmd.startswith("sacct") else "")
+    got = Slurm("RUN", run, RULES).details(["100", "101"])
+    assert got["100"] == {"slurm_state": "COMPLETED", "elapsed": 3120, "limit": 14400, "cpus": 8, "mem_req": 32 * G,
+                          "max_rss": 21 * G, "cpu_time": 3 * 3600}
+    assert got["101"]["slurm_state"] == "OUT_OF_MEMORY" and got["101"]["max_rss"] == 32 * G
+    assert "-n -P" in calls[0] and "JobID,State,Elapsed,Timelimit,AllocCPUS,ReqMem,MaxRSS,TotalCPU" in calls[0]
+    assert not any(c.startswith("sstat") for c in calls)          # nothing running
+
+
+def test_sacct_is_asked_in_chunks():
+    calls = []
+    Slurm("RUN", lambda cmd: calls.append(cmd) or "", RULES).details([str(i) for i in range(450)])
+    sacct = [c for c in calls if c.startswith("sacct")]
+    assert len(sacct) == 3 and all(len(c.split(" -j ")[1].split()[0].split(",")) <= 200 for c in sacct)
+
+
+def test_sstat_raises_the_peak_of_a_running_job():
+    def run(cmd):
+        if cmd.startswith("sacct"):
+            return "200|RUNNING|01:00:00|04:00:00|4|16G||\n200.batch|RUNNING|01:00:00||4|||\n"
+        return "200.batch|9G\n"
+    got = Slurm("RUN", run, RULES).details(["200"])
+    assert got["200"]["max_rss"] == 9 * G and got["200"]["slurm_state"] == "RUNNING"
+
+
+def test_a_failed_sstat_is_ignored():
+    def run(cmd):
+        if cmd.startswith("sstat"):
+            raise subprocess.CalledProcessError(1, cmd)
+        return "200|RUNNING|01:00:00|04:00:00|4|16G||\n"
+    assert Slurm("RUN", run, RULES).details(["200"])["200"]["max_rss"] is None
+
+
+def test_no_scheduler_has_no_details():
+    assert NoScheduler().details(["1"]) == {}
