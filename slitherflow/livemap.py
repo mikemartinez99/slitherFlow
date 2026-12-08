@@ -688,11 +688,13 @@ __DETAILS__
     }, delay);
   };
   const box = document.getElementById("sf-run");
-  // the map starts below the box's top line and bar, so they never cover it (its rows may, while jobs run)
-  const mapEl = document.getElementById("map"), bar = box.querySelector(".bar");
+  // the map starts below the whole box, so it never covers the title; the gap only grows, so the map doesn't
+  // jump each time a busy station's row comes and goes
+  const mapEl = document.getElementById("map");
+  let gap = 0;
   const clear = () => {
-    const h = Math.ceil(bar.getBoundingClientRect().bottom + 12) + "px";
-    if (mapEl.style.marginTop !== h) mapEl.style.marginTop = h;
+    gap = Math.max(gap, Math.ceil(box.getBoundingClientRect().bottom + 12));
+    if (mapEl.style.marginTop !== gap + "px") mapEl.style.marginTop = gap + "px";
   };
   new ResizeObserver(clear).observe(box);
   clear();
