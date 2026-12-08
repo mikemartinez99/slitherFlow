@@ -391,9 +391,11 @@ LIVE_CSS = """
                     stroke-linejoin: round; }      /* a halo: a line behind a label is masked round its letters */
   #sf-live-lines .token { stroke: var(--bg); stroke-width: 2.5; }
   @keyframes sf-pulse { 50% { stroke-opacity: 0.25; } }
-  /* the zoom buttons in the page's top right-hand corner, and the run's box just below them, clear of the title */
-  #zoom { position: fixed; top: 12px; right: 12px; z-index: 6; }
-  #sf-run { position: fixed; right: 12px; top: 52px; z-index: 5; font: 13px system-ui, sans-serif;
+  /* the run's box in the page's top right-hand corner, clear of the title, and the zoom buttons just below it */
+  #sf-side { position: fixed; top: 12px; right: 12px; z-index: 5; display: flex; flex-direction: column;
+             align-items: flex-end; gap: 8px; }
+  #zoom { position: static; }
+  #sf-run { font: 13px system-ui, sans-serif;
             background: var(--panel); color: var(--ink); border: 1px solid var(--edge); border-radius: 8px;
             padding: 8px 12px; min-width: 260px; max-width: 420px; }
   #sf-run .bar { height: 6px; border-radius: 3px; background: var(--edge); margin-top: 6px; overflow: hidden; }
@@ -446,8 +448,8 @@ LIVE_CSS = """
 """
 
 LIVE_BOX = """
-<div id="sf-run"><b>Waiting for the run…</b> <span class="muted"></span><div class="bar"><i></i></div><ul></ul>
-<div class="groups"></div><div class="notes"></div></div>
+<div id="sf-side"><div id="sf-run"><b>Waiting for the run…</b> <span class="muted"></span><div class="bar"><i></i></div>
+<ul></ul><div class="groups"></div><div class="notes"></div></div></div>
 """
 
 # A rule's counts for the top of its panel, as HTML: `c` is its entry in a snapshot's "rules" (or undefined),
@@ -690,6 +692,7 @@ __DETAILS__
     }, delay);
   };
   const box = document.getElementById("sf-run");
+  document.getElementById("sf-side").append(document.getElementById("zoom"));    // the buttons, under the box
   const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
   const clock = secs => { secs = Math.round(secs); const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60;
     const ss = String(secs % 60).padStart(2, "0");
