@@ -108,9 +108,12 @@ def _fold_sacct(text, out):
         if r is not None and (d["max_rss"] is None or r > d["max_rss"]):
             d["max_rss"] = r
         if not step:
+            n = int(cpus) if cpus.isdigit() else None
+            mem = parse_mem(req)
+            if mem is not None and req.endswith("c") and n:              # per CPU: the job asked for n times it
+                mem *= n
             d.update(slurm_state=state.split()[0] if state else None, elapsed=parse_duration(elapsed),
-                     limit=parse_duration(limit), cpus=int(cpus) if cpus.isdigit() else None,
-                     mem_req=parse_mem(req))
+                     limit=parse_duration(limit), cpus=n, mem_req=mem)
             if d["cpu_time"] is None:
                 d["cpu_time"] = parse_duration(cpu)
         elif step != "extern" and (c := parse_duration(cpu)) is not None:

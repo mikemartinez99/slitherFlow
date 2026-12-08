@@ -106,13 +106,13 @@ class RunState:
 
     def _record(self, job):
         return self.jobs.setdefault(job, {"rule": None, "attempts": [], "submitted": None, "started": None,
-                                          "finished": None})
+                                          "finished": None, "done": False})
 
     def _start(self, e, received):
         self.job_rule[e["job"]] = e["rule"]
         self.running.add(e["job"])
         r = self._record(e["job"])
-        r.update(rule=e["rule"], started=self.last, finished=None)
+        r.update(rule=e["rule"], started=self.last, finished=None, done=False)
         local = sum(1 for j in self._local_running() if self.job_rule.get(j) == e["rule"])
         self.at_once[e["rule"]] = max(self.at_once.get(e["rule"], 0), local)
         self.failed.pop(e["job"], None)         # started again: not failed any more
@@ -171,7 +171,7 @@ class RunState:
         self.done_total += 1
         self.finish_times.append(self.last)
         r = self._record(e["job"])
-        r["finished"] = self.last
+        r["finished"], r["done"] = self.last, True
         r["rule"] = r["rule"] or rule
         if rule is not None:
             self.done[rule] = self.done.get(rule, 0) + 1
@@ -238,7 +238,7 @@ class RunState:
                 "failed": len(self.failed), "retried": self.retried_total, "elapsed": elapsed,
                 "ended": self.ended, "slurm_run_id": self.slurm_run_id, "queue_note": self.queue_note,
                 "off_map": sum(n for r, n in self.totals.items() if r not in self.map_rules),
-                "groups": self._groups(), "eta": self._run_eta(), **self._overall()}
+                "groups": self._groups(), "eta": self._run_eta(now), **self._overall()}
 
     def _groups(self):
         """{group: {rules (sorted), partial, submitted, queued, running, finished, failed}}: a group's scheduler
@@ -257,15 +257,18 @@ class RunState:
                       "failed": len(failed)}
         return out
 
-    def _run_eta(self):
+    def _run_eta(self, now):
         """Seconds until the run is done, about: jobs left ÷ the rate jobs finished over the last 30 minutes of the
         log (or since its start). None until 5 jobs have finished, and once the run has ended."""
         times = [t for t in self.finish_times if t is not None]
         if self.ended is not None or len(times) < 5 or self.first is None:
             return None
-        start = max(self.first, self.last - timedelta(minutes=30))
+        end = self.last + timedelta(seconds=max(now - (self.last_received or now), 0))   # a quiet spell counts
+        start = max(self.first, end - timedelta(minutes=30))
         n = sum(1 for t in times if t > start) if start > self.first else len(times)
-        span = (self.last - start).total_seconds()
+        if n == 0:                                       # nothing in the last 30 minutes: over the whole run
+            start, n = self.first, len(times)
+        span = (end - start).total_seconds()
         if n == 0 or span <= 0:
             return None
         left = max(sum(self.totals.values()) - self.done_total, 0)
@@ -297,34 +300,39 @@ class RunState:
         rows = []
         for ext, group in self.ids_for(rule):
             u, q = usage.get(ext) or {}, self.slurm_jobs.get(ext) or {}
-            slurm_state = (q.get("slurm_state") if ext in self.in_queue else None) or u.get("slurm_state") \
-                or q.get("slurm_state")                  # squeue's, while it lists the job, is the latest
-            if ext in self.in_queue:
-                state = self.in_queue[ext]
-            elif u.get("slurm_state"):
-                st = u["slurm_state"]
-                state = ("running" if st in ("RUNNING", "CONFIGURING", "COMPLETING") else "queued" if st == "PENDING"
-                         else "done" if st == "COMPLETED" else "failed")
-            elif group:
-                state = "failed" if ext in self.group_failed else "done" if ext in self.over else "submitted"
+            if group:
+                logged = "failed" if ext in self.group_failed else "done" if ext in self.over else None
             else:
                 r = self.jobs.get(job_of.get(ext), {})
                 later = attempt_of.get(ext, 1) < len(r.get("attempts", ()))
-                state = ("failed" if later or job_of.get(ext) in self.failed else
-                         "done" if r.get("finished") is not None else "submitted")
+                logged = ("failed" if later or job_of.get(ext) in self.failed else
+                          "done" if r.get("done") else None)
+            st = u.get("slurm_state")
+            told = None if not st else ("running" if st in ("RUNNING", "CONFIGURING", "COMPLETING") else
+                                        "queued" if st == "PENDING" else "done" if st == "COMPLETED" else "failed")
+            if ext in self.in_queue:                     # squeue, while it lists the job, is the latest word
+                state, slurm_state = self.in_queue[ext], q.get("slurm_state")
+            elif logged and told in (None, "running", "queued"):     # sacct's answer is older than the log's
+                state, slurm_state = logged, None
+            elif told:
+                state, slurm_state = told, st
+            else:
+                state, slurm_state = logged or "submitted", None
+            seen = q.get("elapsed") if q.get("state") == "running" else None     # last seen while running
             rows.append({"id": ext, "state": state, "slurm_state": slurm_state, "attempt": attempt_of.get(ext, 1),
                          "group": group, "rules": sorted(groups.get(group, ())) if group else None,
                          "reason": q.get("reason") if state == "queued" else None,
-                         "elapsed": u.get("elapsed") if u.get("elapsed") is not None else q.get("elapsed"),
+                         "elapsed": u["elapsed"] if u.get("elapsed") is not None else
+                         q.get("elapsed") if ext in self.in_queue else seen,
                          "limit": u.get("limit") or q.get("limit"), "cpus": u.get("cpus") or q.get("cpus"),
                          "mem_req": u.get("mem_req") or q.get("mem"), "max_rss": u.get("max_rss"),
                          "cpu_time": u.get("cpu_time")})
         for job, r in self.jobs.items():                 # run here: times from the log
             if r["rule"] != rule or r["attempts"] or r["started"] is None:
                 continue
-            state = ("failed" if job in self.failed else "done" if r["finished"] is not None else
+            state = ("failed" if job in self.failed else "done" if r["done"] else
                      "running" if job in self.running else "submitted")
-            if r["finished"] is not None:
+            if r["finished"] is not None and r["started"] is not None:
                 elapsed = (r["finished"] - r["started"]).total_seconds()
             elif state == "running" and self.last is not None:
                 elapsed = (self.last - r["started"]).total_seconds() + max(now - (self.last_received or now), 0)

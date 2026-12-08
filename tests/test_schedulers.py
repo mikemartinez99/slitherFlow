@@ -251,3 +251,8 @@ def test_a_failed_sstat_is_ignored():
 
 def test_no_scheduler_has_no_details():
     assert NoScheduler().details(["1"]) == {}
+
+
+def test_a_per_cpu_request_is_for_every_core():                  # final review, Important 2
+    out = "300|COMPLETED|00:10:00|01:00:00|8|2000Mc||\n"
+    assert Slurm("RUN", lambda cmd: out, RULES).details(["300"])["300"]["mem_req"] == 8 * 2000 * M

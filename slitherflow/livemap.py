@@ -884,6 +884,9 @@ __DETAILS__
     dTimer = setInterval(() => dFetch(true), 60000);
   };
   more.addEventListener("click", e => { e.stopPropagation(); showDetails(!panel.classList.contains("details")); });
+  new MutationObserver(() => {                     // the panel closed (×, Esc): stop asking sacct
+    if (panel.style.display !== "block" && panel.classList.contains("details")) showDetails(false);
+  }).observe(panel, {attributes: true, attributeFilter: ["style"]});
   new MutationObserver(() => { showCode(false); if (panel.classList.contains("details")) showDetails(false); })
     .observe(document.getElementById("panel-body"), {childList: true});
   const poll = async () => {

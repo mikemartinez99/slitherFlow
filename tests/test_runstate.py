@@ -405,3 +405,28 @@ def test_a_job_in_the_queue_shows_squeues_state():
     s.set_queue({"align": {"queued": 1, "running": 0}}, None, {"queued": 1, "running": 0}, {"500": job}, set())
     row = s.details("align", {"500": {"slurm_state": "RUNNING"}}, now=T0)["jobs"][0]     # sacct answered earlier
     assert (row["state"], row["slurm_state"], row["reason"]) == ("queued", "PENDING", "Priority")
+
+
+def test_a_finished_jobs_last_squeue_sighting_is_not_final():   # final review, Important 1
+    s = RunState({"align"})
+    s.apply([{"t": "stats", "counts": {"align": 3}}] + [sub(str(i), str(500 + i), "align") for i in range(3)],
+            received=T0)
+    seen = {"500": ("RUNNING", 1200), "501": ("PENDING", 0), "502": ("RUNNING", 5)}
+    jobs = {e: {"state": "running" if st == "RUNNING" else "queued", "group": None, "rules": ["align"],
+                "partial": False, "slurm_state": st, "cpus": 4, "mem": None, "limit": 3600, "elapsed": el,
+                "reason": None} for e, (st, el) in seen.items()}
+    s.set_queue({"align": {"queued": 1, "running": 2}}, None, {"queued": 1, "running": 2}, jobs, set())
+    s.apply([{"t": "done", "job": str(i), "rule": "align"} for i in range(3)], received=T0)
+    s.set_queue({}, None, {"queued": 0, "running": 0}, {}, set(seen))
+    rows = {r["id"]: r for r in s.details("align", {"502": {"slurm_state": "RUNNING", "elapsed": 5}}, now=T0)["jobs"]}
+    assert all(r["state"] == "done" and r["slurm_state"] in (None, "COMPLETED") for r in rows.values())
+    assert rows["501"]["elapsed"] is None and rows["500"]["elapsed"] == 1200
+
+
+def test_the_run_estimate_grows_through_a_quiet_stretch():      # final review, Important 4
+    s = RunState({"a"})
+    s.apply([{"t": "stats", "counts": {"a": 20}}, at(0)], received=T0)
+    for i in range(5):
+        s.apply([at(i + 1), {"t": "done", "job": str(i), "rule": "a"}], received=T0)
+    assert s.snapshot(now=T0)["eta"] == 15 * 60
+    assert s.snapshot(now=T0 + 3 * 3600)["eta"] > 3 * 3600      # nothing finished for 3 hours: slower than that
