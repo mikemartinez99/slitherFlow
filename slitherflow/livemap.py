@@ -15,14 +15,14 @@ import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
-from .follow import open_log
+from .follow import TIMEOUT, open_log
 from .interactive import match_rules, rule_sources
 from .maps import draw, load_spec
 from .runlog import LogReader
 from .runstate import RunState
-from .schedulers import make_scheduler
+from .schedulers import FAILURES, Slurm, _why, make_scheduler
 
 
 def station_rules(m, sources):
@@ -105,6 +105,9 @@ def _nearest(pts, box):
     return best[0], at
 
 
+MAX_IDS, USAGE_TTL = 1000, 60
+
+
 class LiveRun:
     """A followed run: the log source, the reader and state it feeds, and the scheduler's queue.
 
@@ -119,6 +122,7 @@ class LiveRun:
         self.lock = threading.Lock()
         self.wake, self.stop = threading.Event(), threading.Event()
         self.thread = None
+        self._usage, self._fetching = {}, {}             # rule -> (time, usage, note); rule -> Event while fetching
         self._make_scheduler(None)
 
     def _make_scheduler(self, run_id):
@@ -144,6 +148,54 @@ class LiveRun:
         with self.lock:
             if scheduler is self.scheduler:              # not replaced meanwhile
                 self.state.set_queue(counts, note, totals, jobs, asked)
+
+    def details(self, rule, usage=False, now=None):
+        """A station's Details, or None for a rule neither on the map nor in the run. With `usage`, sacct/sstat
+        are asked about the rule's scheduler jobs (at most MAX_IDS, newest first), outside the lock, once at a
+        time per rule, and kept USAGE_TTL seconds; without it nothing is run."""
+        now = time.time() if now is None else now
+        with self.lock:
+            if rule not in self.rules and rule not in self.state.totals:
+                return None
+            scheduler = self.scheduler
+            ids = [i for i, _ in self.state.ids_for(rule)]
+        slurm = isinstance(scheduler, Slurm)
+        fetched, got, note = None, None, None
+        if usage and slurm and ids:
+            fetched, got, note = self._fetch_usage(rule, scheduler, ids[:MAX_IDS], now)
+        elif not slurm:
+            note = "resource use needs SLURM"
+        elif rule in self._usage and now - self._usage[rule][0] < USAGE_TTL:
+            fetched, got, note = self._usage[rule]
+        with self.lock:
+            d = self.state.details(rule, got, now)
+        d.update(note=note, fetched=fetched, more=max(len(ids) - MAX_IDS, 0))
+        return d
+
+    def _fetch_usage(self, rule, scheduler, ids, now):
+        while True:
+            with self.lock:
+                kept = self._usage.get(rule)
+                if kept and now - kept[0] < USAGE_TTL:
+                    return kept
+                busy = self._fetching.get(rule)
+                if busy is None:
+                    busy = self._fetching[rule] = threading.Event()
+                    break
+            busy.wait(TIMEOUT + 5)                       # another request is asking: use its answer
+            now = time.time()
+        try:
+            try:
+                kept = (time.time(), scheduler.details(ids), None)
+            except FAILURES as e:
+                kept = (None, None, "could not read job details: " + _why(e).replace("squeue", "sacct"))
+            with self.lock:
+                if kept[0] is not None:
+                    self._usage[rule] = kept
+            return kept
+        finally:
+            with self.lock:
+                self._fetching.pop(rule).set()
 
     def snapshot(self, now=None):
         with self.lock:
@@ -179,6 +231,13 @@ def make_live_handler(page, run):
             url = urlparse(self.path)
             if url.path == "/":
                 self._send("text/html; charset=utf-8", page)
+            elif url.path == "/details":
+                q = parse_qs(url.query)
+                d = run.details(q.get("rule", [""])[0], usage=q.get("usage", ["0"])[0] == "1")
+                if d is None:
+                    self.send_error(404)
+                else:
+                    self._send("application/json", json.dumps(d))
             elif url.path == "/state":
                 run.step(time.time())
                 self._send("application/json", json.dumps(run.snapshot(time.time())))

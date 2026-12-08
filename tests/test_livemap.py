@@ -316,3 +316,128 @@ def test_with_a_repo_the_link_to_the_code_stays_while_the_code_is_hidden(project
     page = live_page(m, project, sources, geometry(m, sources))
     assert 'href="https://github.com/me/pipe/blob/main/Snakefile#L1"' in page
     assert ".sf-counts + .sf-head:has(a) { display: flex;" in page
+
+
+# ---- /details ------------------------------------------------------------------------------------------------
+DETAILS_LOG = """\
+SLURM run ID: 0b1c2d3e-0000-4000-8000-00000000abcd
+Job stats:
+job      count
+-----  -------
+align        2
+total        2
+
+Job 1 has been submitted with SLURM jobid 600 (log: .snakemake/slurm_logs/rule_align/600.log).
+Job 2 has been submitted with SLURM jobid 601 (log: .snakemake/slurm_logs/rule_align/601.log).
+"""
+SACCT_OUT = "600|COMPLETED|00:10:00|01:00:00|4|8G||\n600.batch|COMPLETED|00:10:00||4||5G|00:20:00\n"
+
+
+def _details_run(tmp_path, kind="slurm", run_cmd=None, log=DETAILS_LOG):
+    p = tmp_path / "run.log"
+    p.write_text(log)
+    source = LocalLog(p)
+    calls = []
+
+    def fake(cmd):
+        calls.append(cmd)
+        return run_cmd(cmd) if run_cmd else (SACCT_OUT if cmd.startswith("sacct") else "")
+    source.run = fake
+    run = LiveRun(source, RunState({"align"}), kind, {"align"})
+    run.step(time.time())
+    return run, calls
+
+
+def test_details_for_an_unknown_rule_is_none_and_404(tmp_path):
+    run, _ = _details_run(tmp_path)
+    assert run.details("nope", usage=False) is None
+    srv, url = _serve(run)
+    try:
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(url + "/details?rule=nope")
+        assert e.value.code == 404
+        d = json.load(urllib.request.urlopen(url + "/details?rule=align&usage=1"))
+        assert d["fetched"] and next(j for j in d["jobs"] if j["id"] == "600")["max_rss"] == 5 << 30
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_details_without_usage_runs_nothing(tmp_path):
+    run, calls = _details_run(tmp_path)
+    d = run.details("align", usage=False)
+    assert [j["id"] for j in d["jobs"]] == ["601", "600"] and d["fetched"] is None and calls == []
+
+
+def test_details_on_a_local_run_says_slurm_is_needed(tmp_path):
+    run, calls = _details_run(tmp_path, kind="none", log=LOCAL_RUN)
+    d = run.details("download", usage=True)
+    assert "needs SLURM" in d["note"] and not any(c.startswith(("sacct", "sstat")) for c in calls)
+
+
+def test_a_failed_sacct_is_a_note(tmp_path):
+    def boom(cmd):
+        raise subprocess.CalledProcessError(1, cmd, stderr=b"sacct: error: slurmdbd down")
+    run, _ = _details_run(tmp_path, run_cmd=boom)
+    d = run.details("align", usage=True)
+    assert d["note"].startswith("could not read job details") and len(d["jobs"]) == 2
+
+
+def test_details_usage_is_fetched_once_for_two_requests_and_cached(tmp_path):
+    gate = threading.Event()
+
+    def slow(cmd):
+        if cmd.startswith("sacct"):
+            gate.wait(5)
+            return SACCT_OUT
+        return ""
+    run, calls = _details_run(tmp_path, run_cmd=slow)
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(run.details("align", usage=True))) for _ in range(2)]
+    for t in ts:
+        t.start()
+    time.sleep(0.2)
+    gate.set()
+    for t in ts:
+        t.join(5)
+    run.details("align", usage=True)                     # within 60 s: from the cache
+    assert sum(c.startswith("sacct") for c in calls) == 1 and len(out) == 2 and all(d["fetched"] for d in out)
+
+
+def test_a_hanging_sacct_does_not_hold_up_state(tmp_path):
+    started, release = threading.Event(), threading.Event()
+
+    def hang(cmd):
+        if cmd.startswith("sacct"):
+            started.set()
+            release.wait(10)
+        return ""
+    run, _ = _details_run(tmp_path, run_cmd=hang)
+    srv, url = _serve(run)
+    t = threading.Thread(target=lambda: run.details("align", usage=True), daemon=True)
+    try:
+        t.start()
+        assert started.wait(5)
+        t0 = time.time()
+        json.load(urllib.request.urlopen(url + "/state"))
+        json.load(urllib.request.urlopen(url + "/details?rule=align"))
+        assert time.time() - t0 < 1
+    finally:
+        release.set()
+        t.join(5)
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_state_and_the_queue_never_run_sacct(tmp_path):
+    run, calls = _details_run(tmp_path)
+    srv, url = _serve(run)
+    try:
+        for _ in range(3):
+            json.load(urllib.request.urlopen(url + "/state"))
+            run.poll_queue()
+            json.load(urllib.request.urlopen(url + "/details?rule=align"))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert calls and all(c.startswith("squeue") for c in calls)
