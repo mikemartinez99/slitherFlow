@@ -258,7 +258,7 @@ def test_a_per_cpu_request_is_for_every_core():                  # final review,
     assert Slurm("RUN", lambda cmd: out, RULES).details(["300"])["300"]["mem_req"] == 8 * 2000 * M
 
 
-def test_sstat_asks_about_at_most_200_running_jobs_nearest_their_limit():
+def test_sstat_asks_about_at_most_50_running_jobs_nearest_their_limit():
     calls = []
 
     def run(cmd):
@@ -269,5 +269,5 @@ def test_sstat_asks_about_at_most_200_running_jobs_nearest_their_limit():
         return ""
     Slurm("RUN", run, RULES).details([str(i) for i in range(450)])
     asked = [c.split(" -j ")[1].split()[0].split(",") for c in calls if c.startswith("sstat")]
-    assert sum(map(len, asked)) == 200 and all(len(a) <= 200 for a in asked)
-    assert {int(i) % 60 for a in asked for i in a} >= {59, 58}          # the jobs furthest into their hour
+    assert sum(map(len, asked)) == 50 and len(asked) == 1
+    assert {int(i) % 60 for a in asked for i in a} == {59, 58, 57, 56, 55, 54, 53, 52}  # furthest into their hour

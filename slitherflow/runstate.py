@@ -14,6 +14,13 @@ from pathlib import PurePosixPath
 from .schedulers import read_job_name
 
 
+def _risk(j, mem_key="mem_req"):
+    """How near a job is to a limit: the larger of elapsed/time limit and peak/requested memory."""
+    t = j["elapsed"] / j["limit"] if j.get("limit") and j.get("elapsed") is not None else 0
+    m = j["max_rss"] / j[mem_key] if j.get(mem_key) and j.get("max_rss") is not None else 0
+    return max(t, m)
+
+
 class RunState:
     def __init__(self, map_rules):
         self.map_rules = set(map_rules)
@@ -289,7 +296,15 @@ class RunState:
         key = lambda x: (0, int(x)) if x.isdigit() else (1, x)
         return sorted(out.items(), key=lambda kv: key(kv[0]), reverse=True)
 
-    def details(self, rule, usage, now):
+    def usage_ids(self, rule, n):
+        """The `n` scheduler jobs of `rule` worth asking sacct about: the running ones, those nearest a limit first,
+        then the others newest first. Waiting jobs have used nothing, so they are left out."""
+        items = [ext for ext, _ in self.ids_for(rule)]
+        running = [e for e in items if self.in_queue.get(e) == "running"]
+        running.sort(key=lambda e: _risk(self.slurm_jobs.get(e, {}), "mem"), reverse=True)
+        return (running + [e for e in items if e not in self.in_queue])[:n]
+
+    def details(self, rule, usage, now, limit=200):
         """A station's Details (see the spec): its scheduler jobs (with `usage`, sacct's {id: {...}}, if fetched),
         and its jobs run here; the most common request; typical and longest durations, peak memory; an estimate."""
         usage = usage or {}
@@ -354,7 +369,19 @@ class RunState:
             ran = [r["elapsed"] for r in running if r["elapsed"] is not None]
             now_wave = max(0, typical - sum(ran) / len(ran)) if ran else (typical if running else 0)
             eta = round(now_wave + -(-left // max(self.at_once.get(rule, 1), 1)) * typical)
+        rank = lambda r: 0 if r["state"] == "failed" else 1 if r["state"] == "running" else 2
+        order = sorted(range(len(rows)), key=lambda i: (rank(rows[i]), -_risk(rows[i]) if rank(rows[i]) == 1 else 0, i))
+        times = sorted(r["elapsed"] for r in running if r["elapsed"] is not None)
+        summary = {"n": len(running), "min": times[0] if times else None, "max": times[-1] if times else None,
+                   "median": times[(len(times) - 1) // 2] if times else None,
+                   "near": sum(1 for r in running if _risk(r) > 0.9)}
+        waiting = {}
+        for r in rows:
+            if r["state"] == "queued":
+                waiting[r["reason"] or "waiting"] = waiting.get(r["reason"] or "waiting", 0) + 1
+        total, rows = len(rows), [rows[i] for i in order][:max(limit, 0)]
         return {"rule": rule, "asked": dict(zip(("cpus", "mem", "limit"), common)), "jobs": rows,
+                "rows_total": total, "running": summary, "waiting": waiting,
                 "typical": typical, "longest": done[-1] if done else None, "peak": max(peaks) if peaks else None,
                 "eta": eta, "shared": any(r["group"] for r in rows)}
 

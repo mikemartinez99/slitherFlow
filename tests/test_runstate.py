@@ -430,3 +430,42 @@ def test_the_run_estimate_grows_through_a_quiet_stretch():      # final review, 
         s.apply([at(i + 1), {"t": "done", "job": str(i), "rule": "a"}], received=T0)
     assert s.snapshot(now=T0)["eta"] == 15 * 60
     assert s.snapshot(now=T0 + 3 * 3600)["eta"] > 3 * 3600      # nothing finished for 3 hours: slower than that
+
+
+def _big(n_running=30, n_queued=10, n_done=420):
+    """A rule with many jobs: the first n_done finished, then n_running running (elapsed rising with the id),
+    then n_queued waiting."""
+    s = RunState({"align"})
+    n = n_done + n_running + n_queued
+    s.apply([{"t": "stats", "counts": {"align": n}}] + [sub(str(i), str(1000 + i), "align") for i in range(n)],
+            received=T0)
+    s.apply([{"t": "done", "job": str(i), "rule": "align"} for i in range(n_done)], received=T0)
+    jobs = {}
+    for k in range(n_running):
+        e = str(1000 + n_done + k)
+        jobs[e] = {"state": "running", "group": None, "rules": ["align"], "partial": False, "slurm_state": "RUNNING",
+                   "cpus": 1, "mem": None, "limit": 3600, "elapsed": 60 * k, "reason": None}
+    for k in range(n_queued):
+        e = str(1000 + n_done + n_running + k)
+        jobs[e] = {"state": "queued", "group": None, "rules": ["align"], "partial": False, "slurm_state": "PENDING",
+                   "cpus": 1, "mem": None, "limit": 3600, "elapsed": 0, "reason": "Priority"}
+    s.set_queue({"align": {"queued": n_queued, "running": n_running}}, None,
+                {"queued": n_queued, "running": n_running}, jobs, set())
+    return s
+
+
+def test_usage_is_asked_for_the_riskiest_running_then_the_latest_finished():
+    ids = _big().usage_ids("align", 200)
+    assert len(ids) == 200 and ids[0] == "1449" and ids[29] == "1420"      # running, furthest in first
+    assert ids[30] == "1419" and ids[-1] == "1250"                          # then finished, newest first
+    assert not {str(i) for i in range(1450, 1460)} & set(ids)               # waiting jobs have used nothing
+
+
+def test_details_sends_at_most_200_rows_but_sums_up_them_all():
+    d = _big().details("align", None, now=T0)
+    assert len(d["jobs"]) == 200 and d["rows_total"] == 460
+    assert d["jobs"][0]["id"] == "1449" and d["jobs"][0]["state"] == "running"      # riskiest first
+    r = d["running"]
+    assert (r["n"], r["min"], r["max"], r["near"]) == (30, 0, 29 * 60, 0)
+    assert d["waiting"] == {"Priority": 10}
+    assert len(_big().details("align", None, now=T0, limit=1000)["jobs"]) == 460

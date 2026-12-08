@@ -532,3 +532,25 @@ def test_the_job_table_puts_failed_then_riskiest_running_first(tmp_path):
     rows = re.findall(r'<tr class="(\w+)"><td>(\d+)', html)
     assert rows[0] == ("failed", "7000151") and rows[1] == ("running", "7000150")
     assert rows[2][1] in ("7000049", "7000099", "7000149") and len(rows) == 20
+
+
+def test_details_asks_sacct_about_at_most_200_jobs_and_sends_200_rows(tmp_path):
+    lines = "".join(f"Job {i} has been submitted with SLURM jobid {5000 + i} "
+                    f"(log: .snakemake/slurm_logs/rule_align/{5000 + i}.log).\n" for i in range(450))
+    log = DETAILS_LOG.split("Job 1 has")[0].replace("align        2\ntotal        2", "align      450\ntotal      450")
+    run, calls = _details_run(tmp_path, log=log + lines)
+    d = run.details("align", usage=True)
+    asked = [i for c in calls if c.startswith("sacct") for i in c.split(" -j ")[1].split()[0].split(",")]
+    assert len(asked) == 200 and asked[0] == "5449" and d["more"] == 250
+    assert len(d["jobs"]) == 200 and d["rows_total"] == 450
+    assert len(run.details("align", usage=False, rows=400)["jobs"]) == 400
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_details_use_the_servers_sums_and_offer_more(tmp_path):
+    d = dict(MANY, jobs=MANY["jobs"][:200], rows_total=900, more=700,
+             running={"n": 640, "min": 0, "max": 3500, "median": 1800, "near": 12}, waiting={"Resources": 30})
+    html = _node(tmp_path, f"process.stdout.write(sfDetails({json.dumps(d)}, true));")
+    assert "640 · 0:00:00 to 0:58:20 in (median 0:30:00)" in html and "12 near a limit" in html
+    assert "30 · Resources" in html and "Show more (153 of 900)" in html
+    assert "Usage for the 200 jobs most worth checking; 700 more without it" in html

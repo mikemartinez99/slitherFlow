@@ -105,7 +105,7 @@ def _nearest(pts, box):
     return best[0], at
 
 
-MAX_IDS, USAGE_TTL = 1000, 60
+MAX_IDS, USAGE_TTL = 200, 60                  # sacct: one call of 200 jobs at most, kept a minute
 
 
 class LiveRun:
@@ -149,7 +149,7 @@ class LiveRun:
             if scheduler is self.scheduler:              # not replaced meanwhile
                 self.state.set_queue(counts, note, totals, jobs, asked)
 
-    def details(self, rule, usage=False, now=None):
+    def details(self, rule, usage=False, now=None, rows=200):
         """A station's Details, or None for a rule neither on the map nor in the run. With `usage`, sacct/sstat
         are asked about the rule's scheduler jobs (at most MAX_IDS, newest first), outside the lock, once at a
         time per rule, and kept USAGE_TTL seconds; without it nothing is run."""
@@ -158,7 +158,7 @@ class LiveRun:
             if rule not in self.rules and rule not in self.state.totals:
                 return None
             scheduler = self.scheduler
-            ids = [i for i, _ in self.state.ids_for(rule)]
+            ids = self.state.usage_ids(rule, 10 ** 9)    # the jobs that have used something, most telling first
         slurm = isinstance(scheduler, Slurm)
         fetched, got, note = None, None, None
         if usage and slurm and ids:
@@ -168,7 +168,7 @@ class LiveRun:
         elif rule in self._usage and now - self._usage[rule][0] < USAGE_TTL:
             fetched, got, note = self._usage[rule]
         with self.lock:
-            d = self.state.details(rule, got, now)
+            d = self.state.details(rule, got, now, limit=rows)
         d.update(note=note, fetched=fetched, more=max(len(ids) - MAX_IDS, 0))
         return d
 
@@ -234,7 +234,9 @@ def make_live_handler(page, run):
             elif url.path == "/details":
                 q = parse_qs(url.query)
                 run.step(time.time())
-                d = run.details(q.get("rule", [""])[0], usage=q.get("usage", ["0"])[0] == "1")
+                n = q.get("rows", ["200"])[0]
+                d = run.details(q.get("rule", [""])[0], usage=q.get("usage", ["0"])[0] == "1",
+                                rows=min(int(n), 100_000) if n.isdigit() else 200)
                 if d is None:
                     self.send_error(404)
                 else:
@@ -494,20 +496,21 @@ const sfDetails = (d, all) => {
                        a.limit ? sfDur(a.limit) : null].filter(Boolean).join(" · ") + grp);
   const jobs = sfOrder(d.jobs);
   const run = jobs.filter(j => j.state === "running"), wait = jobs.filter(j => j.state === "queued");
-  if (run.length) {
-    const times = run.map(j => j.elapsed).filter(t => t != null).sort((a, b) => a - b);
-    const near = run.filter(sfAtRisk).length;
-    let head = `${run.length}`;
-    if (times.length > 1) head += ` · ${sfDur(times[0])} to ${sfDur(times[times.length - 1])} in (median ${
-      sfDur(times[Math.floor((times.length - 1) / 2)])})`;
-    if (near) head += ` · <span class="amber">${near} near a limit</span>`;
+  // the server sums up all the rule's jobs; the rows it sends are only the first of them
+  const times = run.map(j => j.elapsed).filter(t => t != null).sort((a, b) => a - b);
+  const sum = d.running || {n: run.length, min: times[0], max: times[times.length - 1],
+                            median: times[Math.floor((times.length - 1) / 2)], near: run.filter(sfAtRisk).length};
+  if (sum.n) {
+    let head = `${sum.n}`;
+    if (sum.n > 1 && sum.min != null) head += ` · ${sfDur(sum.min)} to ${sfDur(sum.max)} in (median ${sfDur(sum.median)})`;
+    if (sum.near) head += ` · <span class="amber">${sum.near} near a limit</span>`;
     line("Running", head + "<br>" + run.slice(0, 3).map(j => `<span class="${sfAtRisk(j) ? "amber" : ""}">${
       esc(j.id)} ${sfDur(j.elapsed)}${j.limit ? ` of ${sfDur(j.limit)}` : ""}${
       j.max_rss != null ? `, ${sfMem(j.max_rss)} so far` : ""}</span>`).join("<br>"));
   }
-  if (wait.length) {
-    const why = {};
-    for (const j of wait) why[j.reason || "waiting"] = (why[j.reason || "waiting"] || 0) + 1;
+  let why = d.waiting;
+  if (!why) { why = {}; for (const j of wait) why[j.reason || "waiting"] = (why[j.reason || "waiting"] || 0) + 1; }
+  if (Object.keys(why).length) {
     line("Waiting", Object.entries(why).map(([r, n]) => `${n} · ${esc(r)}`).join(", "));
   }
   if (d.typical != null || d.peak != null)
@@ -530,9 +533,10 @@ const sfDetails = (d, all) => {
           `<td${tc}>${sfDur(j.elapsed)}${j.limit ? ` / ${sfDur(j.limit)}` : ""}</td><td${mc}>${sfMem(j.max_rss)}${
           j.mem_req ? ` / ${sfMem(j.mem_req)}` : ""}</td><td>${sfDur(j.cpu_time)}</td></tr>`;
       }).join("") + "</table>";
-    if (!all && jobs.length > 20) html += `<button type="button" class="all">Show all ${d.jobs.length}</button>`;
+    const total = d.rows_total || jobs.length;
+    if (rows.length < total) html += `<button type="button" class="all">Show more (${rows.length} of ${total})</button>`;
   } else html += '<p class="muted">No jobs yet</p>';
-  if (d.more) html += `<p class="muted">The latest 1,000 jobs; ${d.more} more not shown</p>`;
+  if (d.more) html += `<p class="muted">Usage for the 200 jobs most worth checking; ${d.more} more without it</p>`;
   return html;
 };
 """
@@ -870,7 +874,7 @@ __DETAILS__
   code.after(more);
   sec.id = "sf-details";
   document.getElementById("panel-body").after(sec);
-  let dRule = null, dData = null, dAll = false, dTimer = null, dPending = false;
+  let dRule = null, dData = null, dAll = false, dTimer = null, dPending = false, dRows = 200;
   const dRender = () => {
     if (!dData) { sec.innerHTML = '<p class="muted">Loading…</p>'; return; }
     const note = dData.note ? `<p class="muted">${esc(dData.note)}</p>` : dPending ? '<p class="muted">Fetching usage…</p>' : "";
@@ -879,16 +883,20 @@ __DETAILS__
     if (r.right > innerWidth - pad) panel.style.left = Math.max(pad, innerWidth - pad - r.width) + "px";
     if (r.bottom > innerHeight - pad) panel.style.top = Math.max(pad, innerHeight - pad - r.height) + "px";
     const all = sec.querySelector("button.all");
-    if (all) all.addEventListener("click", e => { e.stopPropagation(); dAll = true; dRender(); });
+    if (all) all.addEventListener("click", e => {    // the rows already here, then 200 more at a time
+      e.stopPropagation();
+      if (!dAll && dData.jobs.length > 20) { dAll = true; dRender(); } else { dAll = true; dRows += 200; dFetch(false); }
+    });
   };
   const dFetch = async usage => {
     const rule = dRule;
     try {
-      const r = await fetch(`details?rule=${encodeURIComponent(rule)}${usage ? "&usage=1" : ""}`, {cache: "no-store"});
+      const r = await fetch(`details?rule=${encodeURIComponent(rule)}&rows=${dRows}${usage ? "&usage=1" : ""}`,
+                            {cache: "no-store"});
       if (!r.ok) throw new Error(r.statusText);
       const d = await r.json();
       if (rule !== dRule) return;
-      if (usage || !dData || !dData.fetched) dData = d;
+      if (usage || !dData || !dData.fetched || d.fetched) dData = d;
       if (usage) dPending = false;
     } catch (e) { if (rule === dRule) { dData = dData || {jobs: []}; dData.note = "could not reach the slitherflow server"; dPending = false; } }
     if (rule === dRule) dRender();
@@ -899,7 +907,7 @@ __DETAILS__
     more.textContent = on ? "Hide details" : "Details";
     if (!on) { dRule = null; dData = null; sec.innerHTML = ""; return; }
     const hot = document.querySelector(".sf-hot.on");
-    dRule = hot && hot.dataset.rule; dAll = false; dData = null; dPending = true;
+    dRule = hot && hot.dataset.rule; dAll = false; dData = null; dPending = true; dRows = 200;
     if (!dRule) return;
     dRender();
     dFetch(false).then(() => dFetch(true));

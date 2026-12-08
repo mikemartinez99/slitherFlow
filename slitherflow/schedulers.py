@@ -92,7 +92,8 @@ class Slurm:
         return out
 
 
-CHUNK = STAT_MAX = 200
+CHUNK = 200
+STAT_MAX = 50                   # sstat asks each job's node: only the running jobs nearest their limit
 
 
 def _fold_sacct(text, out):
