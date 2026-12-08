@@ -256,3 +256,18 @@ def test_no_scheduler_has_no_details():
 def test_a_per_cpu_request_is_for_every_core():                  # final review, Important 2
     out = "300|COMPLETED|00:10:00|01:00:00|8|2000Mc||\n"
     assert Slurm("RUN", lambda cmd: out, RULES).details(["300"])["300"]["mem_req"] == 8 * 2000 * M
+
+
+def test_sstat_asks_about_at_most_200_running_jobs_nearest_their_limit():
+    calls = []
+
+    def run(cmd):
+        calls.append(cmd)
+        if cmd.startswith("sacct"):
+            ids = cmd.split(" -j ")[1].split()[0].split(",")
+            return "".join(f"{i}|RUNNING|00:{int(i) % 60:02d}:00|01:00:00|1|1G||\n" for i in ids)
+        return ""
+    Slurm("RUN", run, RULES).details([str(i) for i in range(450)])
+    asked = [c.split(" -j ")[1].split()[0].split(",") for c in calls if c.startswith("sstat")]
+    assert sum(map(len, asked)) == 200 and all(len(a) <= 200 for a in asked)
+    assert {int(i) % 60 for a in asked for i in a} >= {59, 58}          # the jobs furthest into their hour

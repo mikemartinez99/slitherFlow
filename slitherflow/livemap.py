@@ -478,16 +478,33 @@ const sfDur = s => { if (s == null) return "—"; s = Math.round(s);
   return `${h}:${String(m).padStart(2, "0")}:${ss}`; };
 const sfMins = s => s == null ? "—" : s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : sfDur(s);
 const sfNear = (a, b) => a != null && b ? a > 0.9 * b : false;
+const sfRisk = j => Math.max(j.limit && j.elapsed != null ? j.elapsed / j.limit : 0,
+                             j.mem_req && j.max_rss != null ? j.max_rss / j.mem_req : 0);
+const sfAtRisk = j => sfNear(j.elapsed, j.limit) || sfNear(j.max_rss, j.mem_req);
+// failed first, then running jobs nearest a limit, then the rest as they came
+const sfOrder = jobs => jobs.map((j, i) => [j, i]).sort(([a, i], [b, k]) => {
+  const rank = j => j.state === "failed" ? 0 : j.state === "running" ? 1 : 2;
+  return rank(a) - rank(b) || (rank(a) === 1 ? sfRisk(b) - sfRisk(a) : 0) || i - k;
+}).map(([j]) => j);
 const sfDetails = (d, all) => {
   const out = [], line = (k, v) => out.push(`<tr><th>${k}</th><td>${v}</td></tr>`);
   const a = d.asked || {}, grp = d.shared ? ", for the group" : "";
   if (a.cpus || a.mem || a.limit)
     line("Asked for", [a.cpus ? `${a.cpus} cores` : null, a.mem ? sfMem(a.mem) : null,
                        a.limit ? sfDur(a.limit) : null].filter(Boolean).join(" · ") + grp);
-  const run = d.jobs.filter(j => j.state === "running"), wait = d.jobs.filter(j => j.state === "queued");
-  if (run.length) line("Running", run.slice(0, 3).map(j => `<span class="${sfNear(j.elapsed, j.limit) ||
-    sfNear(j.max_rss, j.mem_req) ? "amber" : ""}">${esc(j.id)} ${sfDur(j.elapsed)}${j.limit ? ` of ${sfDur(j.limit)}` : ""}${
-    j.max_rss != null ? `, ${sfMem(j.max_rss)} so far` : ""}</span>`).join("<br>") + (run.length > 3 ? `<br>and ${run.length - 3} more` : ""));
+  const jobs = sfOrder(d.jobs);
+  const run = jobs.filter(j => j.state === "running"), wait = jobs.filter(j => j.state === "queued");
+  if (run.length) {
+    const times = run.map(j => j.elapsed).filter(t => t != null).sort((a, b) => a - b);
+    const near = run.filter(sfAtRisk).length;
+    let head = `${run.length}`;
+    if (times.length > 1) head += ` · ${sfDur(times[0])} to ${sfDur(times[times.length - 1])} in (median ${
+      sfDur(times[Math.floor((times.length - 1) / 2)])})`;
+    if (near) head += ` · <span class="amber">${near} near a limit</span>`;
+    line("Running", head + "<br>" + run.slice(0, 3).map(j => `<span class="${sfAtRisk(j) ? "amber" : ""}">${
+      esc(j.id)} ${sfDur(j.elapsed)}${j.limit ? ` of ${sfDur(j.limit)}` : ""}${
+      j.max_rss != null ? `, ${sfMem(j.max_rss)} so far` : ""}</span>`).join("<br>"));
+  }
   if (wait.length) {
     const why = {};
     for (const j of wait) why[j.reason || "waiting"] = (why[j.reason || "waiting"] || 0) + 1;
@@ -500,7 +517,7 @@ const sfDetails = (d, all) => {
       .filter(Boolean).join(" · ") + (d.peak != null || a.mem ? grp : ""));
   if (d.eta != null) line("This station", d.eta ? `done in about ${sfAbout(d.eta)}` : "about done");
   let html = out.length ? `<table class="sum">${out.join("")}</table>` : "";
-  const rows = all ? d.jobs : d.jobs.slice(0, 20);
+  const rows = all ? jobs : jobs.slice(0, 20);
   if (rows.length) {
     html += '<table class="jobs"><tr><th>Job</th><th>State</th><th>Time</th><th>Peak</th><th>CPU</th></tr>' +
       rows.map(j => {
@@ -513,7 +530,7 @@ const sfDetails = (d, all) => {
           `<td${tc}>${sfDur(j.elapsed)}${j.limit ? ` / ${sfDur(j.limit)}` : ""}</td><td${mc}>${sfMem(j.max_rss)}${
           j.mem_req ? ` / ${sfMem(j.mem_req)}` : ""}</td><td>${sfDur(j.cpu_time)}</td></tr>`;
       }).join("") + "</table>";
-    if (!all && d.jobs.length > 20) html += `<button type="button" class="all">Show all ${d.jobs.length}</button>`;
+    if (!all && jobs.length > 20) html += `<button type="button" class="all">Show all ${d.jobs.length}</button>`;
   } else html += '<p class="muted">No jobs yet</p>';
   if (d.more) html += `<p class="muted">The latest 1,000 jobs; ${d.more} more not shown</p>`;
   return html;

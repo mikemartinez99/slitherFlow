@@ -503,3 +503,32 @@ def test_details_reads_the_log_first(tmp_path):
         srv.shutdown()
         srv.server_close()
     assert [j["id"] for j in d["jobs"]] == ["601", "600"] and d["note"] is None
+
+
+def _job(i, state="running", elapsed=600, rss=None, slurm_state=None):
+    return {"id": str(7000000 + i), "state": state, "slurm_state": slurm_state, "attempt": 1, "group": None,
+            "rules": None, "reason": None, "elapsed": elapsed, "limit": 3600, "cpus": 1, "mem_req": 4 * GiB,
+            "max_rss": rss, "cpu_time": None}
+
+
+MANY = {"rule": "a", "asked": {"cpus": 1, "mem": 4 * GiB, "limit": 3600}, "typical": None, "longest": None,
+        "peak": None, "eta": None, "shared": False, "note": None, "fetched": 1, "more": 0,
+        "jobs": [_job(i, elapsed=60 * (i % 50)) for i in range(150)]                 # ids rise, times don't
+                + [_job(150, rss=int(3.9 * GiB)), _job(151, "failed", 100, slurm_state="TIMEOUT"),
+                   _job(152, "done", 500)]}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_many_running_jobs_are_summed_up_and_the_riskiest_shown(tmp_path):
+    html = _node(tmp_path, f"process.stdout.write(sfDetails({json.dumps(MANY)}, false));")
+    assert "151 · 0:00:00 to 0:49:00 in (median" in html and "1 near a limit" in html
+    run_line = html.split("<th>Running</th>")[1].split("</tr>")[0]
+    assert run_line.index("7000150") < run_line.index("7000049")       # near its memory, then the longest in
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_job_table_puts_failed_then_riskiest_running_first(tmp_path):
+    html = _node(tmp_path, f"process.stdout.write(sfDetails({json.dumps(MANY)}, false));")
+    rows = re.findall(r'<tr class="(\w+)"><td>(\d+)', html)
+    assert rows[0] == ("failed", "7000151") and rows[1] == ("running", "7000150")
+    assert rows[2][1] in ("7000049", "7000099", "7000149") and len(rows) == 20

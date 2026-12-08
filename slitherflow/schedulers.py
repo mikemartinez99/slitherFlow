@@ -74,10 +74,13 @@ class Slurm:
             chunk = ",".join(shlex.quote(str(x)) for x in ids[i:i + CHUNK])
             text = self.run(f"sacct -n -P -j {chunk} -o JobID,State,Elapsed,Timelimit,AllocCPUS,ReqMem,MaxRSS,TotalCPU")
             _fold_sacct(text, out)
-        running = [j for j, d in out.items() if d["slurm_state"] in RUNNING]
-        if running:
+        near = lambda j: (out[j]["elapsed"] or 0) / out[j]["limit"] if out[j]["limit"] else 0
+        running = sorted((j for j, d in out.items() if d["slurm_state"] in RUNNING), key=near, reverse=True)
+        running = running[:STAT_MAX]                     # sstat is the heavier call: the jobs nearest their limit
+        for i in range(0, len(running), CHUNK):
+            chunk = ",".join(shlex.quote(j) for j in running[i:i + CHUNK])
             try:
-                text = self.run(f"sstat -n -P -a -j {','.join(running)} -o JobID,MaxRSS")
+                text = self.run(f"sstat -n -P -a -j {chunk} -o JobID,MaxRSS")
             except FAILURES:
                 text = ""
             for line in text.splitlines():
@@ -89,7 +92,7 @@ class Slurm:
         return out
 
 
-CHUNK = 200
+CHUNK = STAT_MAX = 200
 
 
 def _fold_sacct(text, out):
