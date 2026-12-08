@@ -441,3 +441,65 @@ def test_state_and_the_queue_never_run_sacct(tmp_path):
         srv.shutdown()
         srv.server_close()
     assert calls and all(c.startswith("squeue") for c in calls)
+
+
+# ---- the Details section -------------------------------------------------------------------------------------
+GiB = 1 << 30
+CANNED = {"rule": "star_align", "asked": {"cpus": 8, "mem": 32 * GiB, "limit": 14400},
+          "jobs": [{"id": "7000123", "state": "running", "slurm_state": "RUNNING", "attempt": 1,
+                    "group": "per_sample_bam", "rules": ["index_bam", "shrink_bam", "star_align"], "reason": None,
+                    "elapsed": 13500, "limit": 14400, "cpus": 8, "mem_req": 32 * GiB, "max_rss": 21 * GiB,
+                    "cpu_time": None},
+                   {"id": "7000130", "state": "queued", "slurm_state": "PENDING", "attempt": 1, "group": None,
+                    "rules": None, "reason": "Priority", "elapsed": 0, "limit": 14400, "cpus": 8,
+                    "mem_req": 32 * GiB, "max_rss": None, "cpu_time": None},
+                   {"id": "7000100", "state": "failed", "slurm_state": "OUT_OF_MEMORY", "attempt": 1, "group": None,
+                    "rules": None, "reason": None, "elapsed": 600, "limit": 14400, "cpus": 8, "mem_req": 32 * GiB,
+                    "max_rss": 32 * GiB, "cpu_time": 1200}],
+          "typical": 3120, "longest": 5410, "peak": 32 * GiB, "eta": 3000, "shared": True,
+          "note": None, "fetched": 1, "more": 0}
+
+
+def _node(tmp_path, js):
+    from slitherflow.livemap import DETAILS_JS
+    (tmp_path / "d.js").write_text("const esc = t => String(t);\n" + DETAILS_JS + js, encoding="utf-8")
+    out = subprocess.run(["node", str(tmp_path / "d.js")], capture_output=True, text=True, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    return out.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_details_render(tmp_path):
+    html = _node(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false));")
+    assert "Asked for" in html and "8 cores · 32 GB · 4:00:00" in html
+    assert "for the group" in html and "group per_sample_bam (3 rules)" in html
+    assert "Priority" in html and "out of memory" in html
+    assert html.count('class="amber"') >= 2            # 3:45 of 4:00, and 32 GB of 32 GB
+    assert "done in about 50 min" in html
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_about_rounds(tmp_path):
+    out = _node(tmp_path, "process.stdout.write([60, 1000, 3000, 11700, 7200].map(sfAbout).join('|'));")
+    assert out == "5 min|15 min|50 min|3 h 15 min|2 h"
+
+
+def test_details_button_on_the_live_page_only(project):
+    m = slitherflow.draw(SPEC_WITH_RULE_KEYS)
+    sources = rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    assert "panel-details" in page and "details?rule=" in page and "<dt>Details</dt>" in page
+
+
+def test_details_reads_the_log_first(tmp_path):
+    p = tmp_path / "run.log"
+    p.write_text("")
+    run = LiveRun(LocalLog(p), RunState({"align"}), "slurm", {"align"})
+    p.write_text(DETAILS_LOG)
+    srv, url = _serve(run)
+    try:
+        d = json.load(urllib.request.urlopen(url + "/details?rule=align"))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert [j["id"] for j in d["jobs"]] == ["601", "600"] and d["note"] is None

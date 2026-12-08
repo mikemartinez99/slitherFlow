@@ -52,6 +52,14 @@ On SLURM, the log doesn't say which jobs are waiting and which are running, so s
 
 To go easy on the scheduler it asks once every 20 seconds. Change that with `--queue-interval SECONDS`; values below 15 are raised to 15.
 
+## Job details
+
+Click a station to keep its panel open, then **Details** for its jobs: what they asked for (cores, memory, time limit), how long they are taking, what is still waiting and why, and roughly when the station will be done. The status box shows roughly how long the whole run has left, once five jobs have finished.
+
+What is shown at once costs nothing extra: it comes from the log and from the `squeue` call already made. On SLURM, opening **Details** also asks `sacct` (and `sstat`, for running jobs) what the station's jobs used: peak memory and CPU time, and how each finished (for example `TIMEOUT` or `OUT_OF_MEMORY`, so a failed attempt shows why). That happens only while a Details section is open, at most once a minute, for that station's jobs (the latest 1,000). Amber marks a job that has used more than 90% of its memory or time.
+
+A group job runs several rules as one SLURM job, so its figures are the whole group's: it appears under each of its rules, labelled with its group. Without SLURM, Details shows the times from the log only.
+
 ## Following a controller job's log
 
 If you run Snakemake itself as a cluster job, give `--log` the console log of that job (the file its output goes to) instead of Snakemake's own. These repeat every message with a prefix such as `INFO:snakemake.logging:`; slitherFlow ignores the repeats, so both kinds of log work.

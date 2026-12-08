@@ -233,6 +233,7 @@ def make_live_handler(page, run):
                 self._send("text/html; charset=utf-8", page)
             elif url.path == "/details":
                 q = parse_qs(url.query)
+                run.step(time.time())
                 d = run.details(q.get("rule", [""])[0], usage=q.get("usage", ["0"])[0] == "1")
                 if d is None:
                     self.send_error(404)
@@ -327,7 +328,7 @@ def live_page(m, project, sources, geo):
     layer before </body>."""
     html = m.html(project, sources, every_station=True)     # a station with no code still shows its jobs
     data = json.dumps(geo).replace("<", "\\u003c")    # no "</script>" or "<!--" for the HTML parser to see
-    extra = LIVE_BOX + LIVE_JS.replace("__COUNTS__", COUNTS_JS.strip()).replace("__GEO__", data)
+    extra = LIVE_BOX + LIVE_JS.replace("__COUNTS__", COUNTS_JS.strip()).replace("__DETAILS__", DETAILS_JS.strip()).replace("__GEO__", data)
     for was, now in LIVE_WORDING:
         if html.count(was) != 1:
             raise RuntimeError(f"the --html page has changed: update LIVE_WORDING's {was[:40]!r}")
@@ -345,6 +346,10 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
                    queued</dd>
   <dt>A faded station</dt><dd>Its rule has no jobs in this run: its outputs are up to date, or the map names a
                    rule the run doesn't have</dd>
+  <dt>Details</dt><dd>In a station's open panel: what its jobs asked for, how long they take and when the
+                   station should be done. On SLURM, opening it also asks the cluster (sacct) what the jobs used,
+                   at most once a minute; amber marks a job near its memory or time limit. A group job's figures
+                   are the whole group's</dd>
   <dt>Job groups</dt><dd>Stations with the same lettered badge run together in group jobs; pointing at one lights
                    up the others. The box counts each group's cluster jobs</dd>
 """
@@ -408,6 +413,17 @@ LIVE_CSS = """
   /* ...but with `repo:` in the spec, the link to the rule's code in the repository stays */
   #panel:not(.code) #panel-body > .sf-counts + .sf-head:has(a) { display: flex; padding-bottom: 8px; }
   #panel:not(.code) .sf-counts:has(+ .sf-head a) { padding-bottom: 0; }
+  #sf-details { display: none; padding: 6px 12px 10px; font: 12px system-ui, sans-serif; border-top: 1px solid var(--edge); }
+  #panel.details #sf-details { display: block; }
+  #sf-details table { border-collapse: collapse; margin: 4px 0; }
+  #sf-details th, #sf-details td { text-align: left; vertical-align: top; padding: 2px 10px 2px 0; }
+  #sf-details .sum th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+  #sf-details .jobs th { color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--edge); }
+  #sf-details .jobs td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #sf-details .jobs tr.failed td:nth-child(2) { color: #dc2626; }
+  #sf-details .amber { color: #b45309; font-weight: 600; }
+  #sf-details small, #sf-details .muted { color: var(--muted); }
+  #sf-details button.all { margin-top: 4px; }
   .sf-counts .grp { margin-top: 4px; color: var(--muted); max-width: 360px; }
   .sf-counts .grp b { color: var(--ink); font-weight: 600; }
   .sf-tag { display: inline-block; min-width: 9px; padding: 0 4px; border-radius: 4px; color: #fff;
@@ -447,10 +463,68 @@ const sfCounts = (c, started) => {
 };
 """
 
+# A station's Details (the /details answer) as HTML, and "about" times. Kept apart from LIVE_JS for the tests;
+# uses LIVE_JS's esc().
+DETAILS_JS = """
+const sfAbout = secs => {
+  if (secs < 3600) return `${Math.max(5, Math.round(secs / 300) * 5)} min`;
+  const q = Math.round(secs / 900), h = Math.floor(q / 4), m = (q % 4) * 15;
+  return m ? `${h} h ${m} min` : `${h} h`;
+};
+const sfMem = b => b == null ? "—" : b >= 1024 ** 3 ? `${+(b / 1024 ** 3).toFixed(b < 10 * 1024 ** 3 ? 1 : 0)} GB`
+  : `${Math.round(b / 1024 ** 2)} MB`;
+const sfDur = s => { if (s == null) return "—"; s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, "0");
+  return `${h}:${String(m).padStart(2, "0")}:${ss}`; };
+const sfMins = s => s == null ? "—" : s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : sfDur(s);
+const sfNear = (a, b) => a != null && b ? a > 0.9 * b : false;
+const sfDetails = (d, all) => {
+  const out = [], line = (k, v) => out.push(`<tr><th>${k}</th><td>${v}</td></tr>`);
+  const a = d.asked || {}, grp = d.shared ? ", for the group" : "";
+  if (a.cpus || a.mem || a.limit)
+    line("Asked for", [a.cpus ? `${a.cpus} cores` : null, a.mem ? sfMem(a.mem) : null,
+                       a.limit ? sfDur(a.limit) : null].filter(Boolean).join(" · ") + grp);
+  const run = d.jobs.filter(j => j.state === "running"), wait = d.jobs.filter(j => j.state === "queued");
+  if (run.length) line("Running", run.slice(0, 3).map(j => `<span class="${sfNear(j.elapsed, j.limit) ||
+    sfNear(j.max_rss, j.mem_req) ? "amber" : ""}">${esc(j.id)} ${sfDur(j.elapsed)}${j.limit ? ` of ${sfDur(j.limit)}` : ""}${
+    j.max_rss != null ? `, ${sfMem(j.max_rss)} so far` : ""}</span>`).join("<br>") + (run.length > 3 ? `<br>and ${run.length - 3} more` : ""));
+  if (wait.length) {
+    const why = {};
+    for (const j of wait) why[j.reason || "waiting"] = (why[j.reason || "waiting"] || 0) + 1;
+    line("Waiting", Object.entries(why).map(([r, n]) => `${n} · ${esc(r)}`).join(", "));
+  }
+  if (d.typical != null || d.peak != null)
+    line("Finished", [d.typical != null ? `typical ${sfMins(d.typical)}` : null,
+                      d.longest != null ? `longest ${sfDur(d.longest)}` : null,
+                      d.peak != null ? `peak ${sfMem(d.peak)}${a.mem ? ` of ${sfMem(a.mem)}` : ""}` : null]
+      .filter(Boolean).join(" · ") + (d.peak != null || a.mem ? grp : ""));
+  if (d.eta != null) line("This station", d.eta ? `done in about ${sfAbout(d.eta)}` : "about done");
+  let html = out.length ? `<table class="sum">${out.join("")}</table>` : "";
+  const rows = all ? d.jobs : d.jobs.slice(0, 20);
+  if (rows.length) {
+    html += '<table class="jobs"><tr><th>Job</th><th>State</th><th>Time</th><th>Peak</th><th>CPU</th></tr>' +
+      rows.map(j => {
+        const name = j.group ? `${esc(j.id)}<br><small>group ${esc(j.group)} (${j.rules.length} rules)</small>`
+          : esc(j.id) + (j.attempt > 1 ? ` <small>try ${j.attempt}</small>` : "");
+        const st = j.slurm_state && j.slurm_state !== "COMPLETED" ? j.slurm_state.toLowerCase().replace(/_/g, " ")
+          : j.state;
+        const tc = sfNear(j.elapsed, j.limit) ? ' class="amber"' : "", mc = sfNear(j.max_rss, j.mem_req) ? ' class="amber"' : "";
+        return `<tr class="${esc(j.state)}"><td>${name}</td><td>${esc(st)}${j.reason ? `<br><small>${esc(j.reason)}</small>` : ""}</td>` +
+          `<td${tc}>${sfDur(j.elapsed)}${j.limit ? ` / ${sfDur(j.limit)}` : ""}</td><td${mc}>${sfMem(j.max_rss)}${
+          j.mem_req ? ` / ${sfMem(j.mem_req)}` : ""}</td><td>${sfDur(j.cpu_time)}</td></tr>`;
+      }).join("") + "</table>";
+    if (!all && d.jobs.length > 20) html += `<button type="button" class="all">Show all ${d.jobs.length}</button>`;
+  } else html += '<p class="muted">No jobs yet</p>';
+  if (d.more) html += `<p class="muted">The latest 1,000 jobs; ${d.more} more not shown</p>`;
+  return html;
+};
+"""
+
 LIVE_JS = """
 <script>
 (() => {
 __COUNTS__
+__DETAILS__
   const G = __GEO__, NS = "http://www.w3.org/2000/svg";
   const svg = document.querySelector("#map svg"), layer = document.createElementNS(NS, "g");
   layer.id = "sf-live";
@@ -623,6 +697,7 @@ __COUNTS__
         if (snap.failed) bits.push(`${snap.failed} failed`);
       }
       if (snap.elapsed != null) bits.push(clock(snap.elapsed));
+      if (snap.eta != null) bits.push(`about ${sfAbout(snap.eta)} left`);
       box.querySelector(".muted").textContent = bits.length ? " · " + bits.join(" · ") : "";
       box.querySelector("i").style.width = pct + "%";
       const busy = Object.entries(snap.rules).filter(([r, c]) => S[r] && (c.running || c.failed));   // queued only: its ring says so
@@ -766,7 +841,51 @@ __COUNTS__
     if (r.bottom > innerHeight - pad) panel.style.top = Math.max(pad, innerHeight - pad - r.height) + "px";
   };
   code.addEventListener("click", e => { e.stopPropagation(); showCode(!panel.classList.contains("code")); });
-  new MutationObserver(() => showCode(false)).observe(document.getElementById("panel-body"), {childList: true});
+  // Details, beside Show code: the rule's jobs, requests, times and (from sacct, on asking) what they used
+  const more = document.createElement("button"), sec = document.createElement("div");
+  more.type = "button"; more.id = "panel-details"; more.textContent = "Details";
+  more.title = "The rule's jobs: what they asked for, how long they take, what they used";
+  code.after(more);
+  sec.id = "sf-details";
+  document.getElementById("panel-body").after(sec);
+  let dRule = null, dData = null, dAll = false, dTimer = null, dPending = false;
+  const dRender = () => {
+    if (!dData) { sec.innerHTML = '<p class="muted">Loading…</p>'; return; }
+    const note = dData.note ? `<p class="muted">${esc(dData.note)}</p>` : dPending ? '<p class="muted">Fetching usage…</p>' : "";
+    sec.innerHTML = sfDetails(dData, dAll) + note;
+    const r = panel.getBoundingClientRect(), pad = 12;      // grown with its details: keep it on the screen
+    if (r.right > innerWidth - pad) panel.style.left = Math.max(pad, innerWidth - pad - r.width) + "px";
+    if (r.bottom > innerHeight - pad) panel.style.top = Math.max(pad, innerHeight - pad - r.height) + "px";
+    const all = sec.querySelector("button.all");
+    if (all) all.addEventListener("click", e => { e.stopPropagation(); dAll = true; dRender(); });
+  };
+  const dFetch = async usage => {
+    const rule = dRule;
+    try {
+      const r = await fetch(`details?rule=${encodeURIComponent(rule)}${usage ? "&usage=1" : ""}`, {cache: "no-store"});
+      if (!r.ok) throw new Error(r.statusText);
+      const d = await r.json();
+      if (rule !== dRule) return;
+      if (usage || !dData || !dData.fetched) dData = d;
+      if (usage) dPending = false;
+    } catch (e) { if (rule === dRule) { dData = dData || {jobs: []}; dData.note = "could not reach the slitherflow server"; dPending = false; } }
+    if (rule === dRule) dRender();
+  };
+  const showDetails = on => {
+    clearInterval(dTimer); dTimer = null;
+    panel.classList.toggle("details", on);
+    more.textContent = on ? "Hide details" : "Details";
+    if (!on) { dRule = null; dData = null; sec.innerHTML = ""; return; }
+    const hot = document.querySelector(".sf-hot.on");
+    dRule = hot && hot.dataset.rule; dAll = false; dData = null; dPending = true;
+    if (!dRule) return;
+    dRender();
+    dFetch(false).then(() => dFetch(true));
+    dTimer = setInterval(() => dFetch(true), 60000);
+  };
+  more.addEventListener("click", e => { e.stopPropagation(); showDetails(!panel.classList.contains("details")); });
+  new MutationObserver(() => { showCode(false); if (panel.classList.contains("details")) showDetails(false); })
+    .observe(document.getElementById("panel-body"), {childList: true});
   const poll = async () => {
     let lost = null;
     try {

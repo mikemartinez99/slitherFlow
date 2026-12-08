@@ -395,3 +395,13 @@ def test_run_eta_needs_five_finished_and_stops_at_the_end():
     assert s.snapshot(now=T0)["eta"] == 15 * 60          # 5 jobs in 5 min, 15 left
     s.apply([{"t": "end", "ok": True}], received=T0)
     assert s.snapshot(now=T0)["eta"] is None
+
+
+def test_a_job_in_the_queue_shows_squeues_state():
+    s = RunState({"align"})
+    s.apply([{"t": "stats", "counts": {"align": 1}}, sub("1", "500", "align")], received=T0)
+    job = {"state": "queued", "group": None, "rules": ["align"], "partial": False, "slurm_state": "PENDING",
+           "cpus": 4, "mem": None, "limit": None, "elapsed": 0, "reason": "Priority"}
+    s.set_queue({"align": {"queued": 1, "running": 0}}, None, {"queued": 1, "running": 0}, {"500": job}, set())
+    row = s.details("align", {"500": {"slurm_state": "RUNNING"}}, now=T0)["jobs"][0]     # sacct answered earlier
+    assert (row["state"], row["slurm_state"], row["reason"]) == ("queued", "PENDING", "Priority")

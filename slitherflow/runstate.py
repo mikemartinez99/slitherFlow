@@ -297,7 +297,8 @@ class RunState:
         rows = []
         for ext, group in self.ids_for(rule):
             u, q = usage.get(ext) or {}, self.slurm_jobs.get(ext) or {}
-            slurm_state = u.get("slurm_state") or q.get("slurm_state")
+            slurm_state = (q.get("slurm_state") if ext in self.in_queue else None) or u.get("slurm_state") \
+                or q.get("slurm_state")                  # squeue's, while it lists the job, is the latest
             if ext in self.in_queue:
                 state = self.in_queue[ext]
             elif u.get("slurm_state"):
