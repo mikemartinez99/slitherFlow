@@ -8,6 +8,7 @@
     s.group_rules()                             # {group: {rules}} learned so far, for the scheduler
     s.snapshot(now=time.time())                 # -> dict, see snapshot()
 """
+from datetime import timedelta
 from pathlib import PurePosixPath
 
 from .schedulers import read_job_name
@@ -45,6 +46,12 @@ class RunState:
         self.in_queue = {}              # scheduler job id -> "queued" | "running", from the latest poll
         self.over = set()               # scheduler job ids of group jobs no longer in the queue
         self.group_failed = set()       # scheduler job ids of group jobs that failed
+        # For a station's Details: each job's attempts and log times, what squeue last said of each scheduler job
+        self.jobs = {}                  # Snakemake job id -> {rule, attempts: [scheduler ids], submitted, started,
+                                        #                      finished} (log times)
+        self.slurm_jobs = {}            # scheduler job id -> the latest squeue entry for it (kept once it has gone)
+        self.at_once = {}               # rule -> most of its jobs seen running at once
+        self.finish_times = []          # log time of each Finished line, for the whole run's estimate
 
     def apply(self, events, received):
         for e in events:
@@ -60,6 +67,10 @@ class RunState:
         for job, j in jobs.items():
             if j["group"]:
                 self._learn(job, j["group"], j["rules"], j["partial"])
+        for job, j in jobs.items():
+            self.slurm_jobs[job] = dict(j)
+        for rule, c in (counts or {}).items():
+            self.at_once[rule] = max(self.at_once.get(rule, 0), c.get("running", 0))
         gone = (set(self.in_queue) | set(asked)) - set(jobs)
         self.over |= {job for job in gone if job in self.group_of}
         self.in_queue = {job: j["state"] for job, j in jobs.items()}
@@ -93,14 +104,29 @@ class RunState:
         if self.last is None or at >= self.last:
             self.last, self.last_received = at, received
 
+    def _record(self, job):
+        return self.jobs.setdefault(job, {"rule": None, "attempts": [], "submitted": None, "started": None,
+                                          "finished": None})
+
     def _start(self, e, received):
         self.job_rule[e["job"]] = e["rule"]
         self.running.add(e["job"])
+        r = self._record(e["job"])
+        r.update(rule=e["rule"], started=self.last, finished=None)
+        local = sum(1 for j in self._local_running() if self.job_rule.get(j) == e["rule"])
+        self.at_once[e["rule"]] = max(self.at_once.get(e["rule"], 0), local)
         self.failed.pop(e["job"], None)         # started again: not failed any more
 
     def _submitted(self, e, received):
         self.submitted[e["job"]] = None
         self.external[e["job"]] = e["external"]
+        r = self._record(e["job"])
+        if e["external"] not in r["attempts"]:
+            r["attempts"].append(e["external"])
+        r["submitted"] = self.last
+        for part in PurePosixPath(e.get("log") or "").parts:     # .../rule_<rule>/[<wildcards>/]<id>.log
+            if part.startswith("rule_") and r["rule"] is None:
+                r["rule"] = part[len("rule_"):]
         folder = PurePosixPath(e.get("log") or "").parent.name
         if folder.startswith("group_"):
             group, rules, partial = read_job_name(folder, set(self.totals))
@@ -143,6 +169,10 @@ class RunState:
         self.running.discard(e["job"])
         self.failed.pop(e["job"], None)
         self.done_total += 1
+        self.finish_times.append(self.last)
+        r = self._record(e["job"])
+        r["finished"] = self.last
+        r["rule"] = r["rule"] or rule
         if rule is not None:
             self.done[rule] = self.done.get(rule, 0) + 1
             self.batch.add(rule)
@@ -208,7 +238,7 @@ class RunState:
                 "failed": len(self.failed), "retried": self.retried_total, "elapsed": elapsed,
                 "ended": self.ended, "slurm_run_id": self.slurm_run_id, "queue_note": self.queue_note,
                 "off_map": sum(n for r, n in self.totals.items() if r not in self.map_rules),
-                "groups": self._groups(), **self._overall()}
+                "groups": self._groups(), "eta": self._run_eta(), **self._overall()}
 
     def _groups(self):
         """{group: {rules (sorted), partial, submitted, queued, running, finished, failed}}: a group's scheduler
@@ -226,6 +256,98 @@ class RunState:
                       "submitted": len(jobs), "queued": queued, "running": running, "finished": len(over),
                       "failed": len(failed)}
         return out
+
+    def _run_eta(self):
+        """Seconds until the run is done, about: jobs left ÷ the rate jobs finished over the last 30 minutes of the
+        log (or since its start). None until 5 jobs have finished, and once the run has ended."""
+        times = [t for t in self.finish_times if t is not None]
+        if self.ended is not None or len(times) < 5 or self.first is None:
+            return None
+        start = max(self.first, self.last - timedelta(minutes=30))
+        n = sum(1 for t in times if t > start) if start > self.first else len(times)
+        span = (self.last - start).total_seconds()
+        if n == 0 or span <= 0:
+            return None
+        left = max(sum(self.totals.values()) - self.done_total, 0)
+        return round(left * span / n)
+
+    def ids_for(self, rule):
+        """[(scheduler id, group or None)] for `rule`: every attempt of its own jobs, and the group jobs whose
+        rules include it; newest first."""
+        out = {}
+        for r in self.jobs.values():
+            if r["rule"] == rule:
+                for ext in r["attempts"]:
+                    out[ext] = None
+        groups = self.group_rules()
+        for ext, g in self.group_of.items():
+            if rule in groups.get(g, ()):
+                out[ext] = g
+        key = lambda x: (0, int(x)) if x.isdigit() else (1, x)
+        return sorted(out.items(), key=lambda kv: key(kv[0]), reverse=True)
+
+    def details(self, rule, usage, now):
+        """A station's Details (see the spec): its scheduler jobs (with `usage`, sacct's {id: {...}}, if fetched),
+        and its jobs run here; the most common request; typical and longest durations, peak memory; an estimate."""
+        usage = usage or {}
+        groups, attempt_of, job_of = self.group_rules(), {}, {}
+        for job, r in self.jobs.items():
+            for i, ext in enumerate(r["attempts"]):
+                attempt_of[ext], job_of[ext] = i + 1, job
+        rows = []
+        for ext, group in self.ids_for(rule):
+            u, q = usage.get(ext) or {}, self.slurm_jobs.get(ext) or {}
+            slurm_state = u.get("slurm_state") or q.get("slurm_state")
+            if ext in self.in_queue:
+                state = self.in_queue[ext]
+            elif u.get("slurm_state"):
+                st = u["slurm_state"]
+                state = ("running" if st in ("RUNNING", "CONFIGURING", "COMPLETING") else "queued" if st == "PENDING"
+                         else "done" if st == "COMPLETED" else "failed")
+            elif group:
+                state = "failed" if ext in self.group_failed else "done" if ext in self.over else "submitted"
+            else:
+                r = self.jobs.get(job_of.get(ext), {})
+                later = attempt_of.get(ext, 1) < len(r.get("attempts", ()))
+                state = ("failed" if later or job_of.get(ext) in self.failed else
+                         "done" if r.get("finished") is not None else "submitted")
+            rows.append({"id": ext, "state": state, "slurm_state": slurm_state, "attempt": attempt_of.get(ext, 1),
+                         "group": group, "rules": sorted(groups.get(group, ())) if group else None,
+                         "reason": q.get("reason") if state == "queued" else None,
+                         "elapsed": u.get("elapsed") if u.get("elapsed") is not None else q.get("elapsed"),
+                         "limit": u.get("limit") or q.get("limit"), "cpus": u.get("cpus") or q.get("cpus"),
+                         "mem_req": u.get("mem_req") or q.get("mem"), "max_rss": u.get("max_rss"),
+                         "cpu_time": u.get("cpu_time")})
+        for job, r in self.jobs.items():                 # run here: times from the log
+            if r["rule"] != rule or r["attempts"] or r["started"] is None:
+                continue
+            state = ("failed" if job in self.failed else "done" if r["finished"] is not None else
+                     "running" if job in self.running else "submitted")
+            if r["finished"] is not None:
+                elapsed = (r["finished"] - r["started"]).total_seconds()
+            elif state == "running" and self.last is not None:
+                elapsed = (self.last - r["started"]).total_seconds() + max(now - (self.last_received or now), 0)
+            else:
+                elapsed = None
+            rows.append({"id": job, "state": state, "slurm_state": None, "attempt": 1, "group": None,
+                         "rules": None, "reason": None, "elapsed": elapsed, "limit": None, "cpus": None,
+                         "mem_req": None, "max_rss": None, "cpu_time": None})
+        asks = [(r["cpus"], r["mem_req"], r["limit"]) for r in rows if any((r["cpus"], r["mem_req"], r["limit"]))]
+        common = max(set(asks), key=asks.count) if asks else (None, None, None)
+        done = sorted(r["elapsed"] for r in rows if r["state"] == "done" and r["elapsed"] is not None)
+        typical = done[len(done) // 2] if len(done) % 2 else (done[len(done) // 2 - 1] + done[len(done) // 2]) / 2 \
+            if done else None
+        peaks = [r["max_rss"] for r in rows if r["max_rss"] is not None]
+        running = [r for r in rows if r["state"] == "running"]
+        eta = None
+        if typical is not None:
+            left = max(self.totals.get(rule, 0) - self.done.get(rule, 0) - len(running), 0)
+            ran = [r["elapsed"] for r in running if r["elapsed"] is not None]
+            now_wave = max(0, typical - sum(ran) / len(ran)) if ran else (typical if running else 0)
+            eta = round(now_wave + -(-left // max(self.at_once.get(rule, 1), 1)) * typical)
+        return {"rule": rule, "asked": dict(zip(("cpus", "mem", "limit"), common)), "jobs": rows,
+                "typical": typical, "longest": done[-1] if done else None, "peak": max(peaks) if peaks else None,
+                "eta": eta, "shared": any(r["group"] for r in rows)}
 
     def _local_running(self):
         """Jobs running here, not sent to a scheduler (a localrule on a cluster run): squeue never lists them."""

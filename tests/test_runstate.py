@@ -284,3 +284,114 @@ def test_a_group_job_finished_in_the_log_is_not_still_running():
          "2 of 7 steps (29%) done\n")
     g = s.snapshot(now=T0)["groups"]["per_sample"]
     assert (g["running"], g["finished"]) == (1, 1)
+
+
+# ---- job records, details and estimates ----------------------------------------------------------------------
+from datetime import timedelta  # noqa: E402
+
+D0 = datetime(2026, 12, 4, 9, 0, 0)
+
+
+def at(minutes):
+    return {"t": "time", "at": D0 + timedelta(minutes=minutes)}
+
+
+def sub(job, ext, rule):
+    return {"t": "submitted", "job": job, "external": ext, "log": f".snakemake/slurm_logs/rule_{rule}/{ext}.log"}
+
+
+def test_a_retry_keeps_both_attempts():
+    s = RunState({"align"})
+    s.apply([{"t": "stats", "counts": {"align": 1}}, at(0), {"t": "start", "job": "1", "rule": "align"},
+             sub("1", "500", "align"), at(5),
+             {"t": "error", "job": "1", "rule": "align", "group": None}, {"t": "retry", "job": "1"},
+             sub("1", "501", "align")], received=T0)
+    assert [i for i, _ in s.ids_for("align")] == ["501", "500"]
+    rows = s.details("align", {"500": {"slurm_state": "OUT_OF_MEMORY", "elapsed": 300}}, now=T0)["jobs"]
+    old = next(r for r in rows if r["id"] == "500")
+    assert (old["attempt"], old["slurm_state"], old["state"]) == (1, "OUT_OF_MEMORY", "failed")
+    assert next(r for r in rows if r["id"] == "501")["attempt"] == 2
+
+
+def test_local_job_duration_from_the_log():
+    s = RunState({"plots"})
+    s.apply([{"t": "stats", "counts": {"plots": 1}}, at(0), {"t": "start", "job": "3", "rule": "plots"}, at(7),
+             {"t": "done", "job": "3", "rule": "plots"}], received=T0)
+    d = s.details("plots", None, now=T0)
+    assert d["jobs"][0]["id"] == "3" and d["jobs"][0]["elapsed"] == 420 and d["typical"] == 420
+
+
+def test_slurm_jobs_take_no_duration_from_the_log():   # the rule block comes at submission, not start
+    s = RunState({"align"})
+    s.apply([{"t": "stats", "counts": {"align": 1}}, at(0), {"t": "start", "job": "1", "rule": "align"},
+             sub("1", "500", "align"), at(90), {"t": "done", "job": "1", "rule": "align"}], received=T0)
+    d = s.details("align", None, now=T0)
+    assert d["jobs"][0]["elapsed"] is None and d["typical"] is None and d["jobs"][0]["state"] == "done"
+
+
+def test_squeue_elapsed_is_kept_after_the_job_leaves_the_queue():
+    s = RunState({"align"})
+    s.apply([{"t": "stats", "counts": {"align": 1}}, sub("1", "500", "align")], received=T0)
+    job = {"state": "running", "group": None, "rules": ["align"], "partial": False, "slurm_state": "RUNNING",
+           "cpus": 4, "mem": 8 << 30, "limit": 3600, "elapsed": 1200, "reason": None}
+    s.set_queue({"align": {"queued": 0, "running": 1}}, None, {"queued": 0, "running": 1}, {"500": job}, set())
+    s.apply([{"t": "done", "job": "1", "rule": "align"}], received=T0)
+    s.set_queue({}, None, {"queued": 0, "running": 0}, {}, {"500"})
+    row = s.details("align", None, now=T0)["jobs"][0]
+    assert (row["elapsed"], row["cpus"], row["mem_req"], row["limit"]) == (1200, 4, 8 << 30, 3600)
+
+
+def _group_state():
+    s = RunState({"star_align", "shrink_bam"})
+    s.apply([{"t": "stats", "counts": {"star_align": 2, "shrink_bam": 2}},
+             {"t": "submitted", "job": "aaaa1111-0000-4000-8000-000000000001", "external": "700",
+              "log": ".snakemake/slurm_logs/group_per_sample_shrink_bam_star_align/700.log"},
+             {"t": "submitted", "job": "aaaa1111-0000-4000-8000-000000000002", "external": "701",
+              "log": ".snakemake/slurm_logs/group_per_sample_shrink_bam_star_align/701.log"}], received=T0)
+    return s
+
+
+def test_a_group_job_shows_under_each_of_its_rules():
+    s = _group_state()
+    assert [i for i, _ in s.ids_for("star_align")] == ["701", "700"] == [i for i, _ in s.ids_for("shrink_bam")]
+    row = s.details("star_align", None, now=T0)["jobs"][0]
+    assert row["group"] == "per_sample" and row["rules"] == ["shrink_bam", "star_align"]
+
+
+def test_typical_for_a_rule_only_in_groups():
+    s = _group_state()
+    usage = {"700": {"slurm_state": "COMPLETED", "elapsed": 600, "max_rss": 3 << 30},
+             "701": {"slurm_state": "COMPLETED", "elapsed": 1000, "max_rss": 5 << 30}}
+    d = s.details("shrink_bam", usage, now=T0)
+    assert (d["typical"], d["longest"], d["peak"], d["shared"]) == (800, 1000, 5 << 30, True)
+
+
+def test_a_quiet_slurm_job_takes_its_rule_from_its_log_folder():
+    s = RunState({"align"})
+    s.apply([sub("4", "504", "align"), {"t": "submitted", "job": "5", "external": "505",
+                                        "log": ".snakemake/slurm_logs/rule_align/sample_A/505.log"}], received=T0)
+    assert [i for i, _ in s.ids_for("align")] == ["505", "504"]
+
+
+def test_station_eta():
+    s = RunState({"align"})
+    s.apply([{"t": "stats", "counts": {"align": 9}}] + [sub(str(i), str(500 + i), "align") for i in range(9)],
+            received=T0)
+    usage = {"500": {"slurm_state": "COMPLETED", "elapsed": 600}, "501": {"slurm_state": "COMPLETED", "elapsed": 600},
+             "502": {"slurm_state": "RUNNING", "elapsed": 100}, "503": {"slurm_state": "RUNNING", "elapsed": 300}}
+    s.apply([{"t": "done", "job": "0", "rule": "align"}, {"t": "done", "job": "1", "rule": "align"}], received=T0)
+    s.at_once["align"] = 2
+    # 2 running (mean 200 in, so about 400 to go), 5 waiting in waves of 2: 3 × 600
+    assert s.details("align", usage, now=T0)["eta"] == 400 + 3 * 600
+
+
+def test_run_eta_needs_five_finished_and_stops_at_the_end():
+    s = RunState({"a"})
+    s.apply([{"t": "stats", "counts": {"a": 20}}, at(0)], received=T0)
+    for i in range(4):
+        s.apply([at(i + 1), {"t": "done", "job": str(i), "rule": "a"}], received=T0)
+    assert s.snapshot(now=T0)["eta"] is None
+    s.apply([at(5), {"t": "done", "job": "4", "rule": "a"}], received=T0)
+    assert s.snapshot(now=T0)["eta"] == 15 * 60          # 5 jobs in 5 min, 15 left
+    s.apply([{"t": "end", "ok": True}], received=T0)
+    assert s.snapshot(now=T0)["eta"] is None
