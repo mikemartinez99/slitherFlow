@@ -391,7 +391,9 @@ LIVE_CSS = """
                     stroke-linejoin: round; }      /* a halo: a line behind a label is masked round its letters */
   #sf-live-lines .token { stroke: var(--bg); stroke-width: 2.5; }
   @keyframes sf-pulse { 50% { stroke-opacity: 0.25; } }
-  #sf-run { position: fixed; left: 12px; top: 12px; z-index: 5; font: 13px system-ui, sans-serif;
+  /* the zoom buttons in the page's top right-hand corner, and the run's box just below them, clear of the title */
+  #zoom { position: fixed; top: 12px; right: 12px; z-index: 6; }
+  #sf-run { position: fixed; right: 12px; top: 52px; z-index: 5; font: 13px system-ui, sans-serif;
             background: var(--panel); color: var(--ink); border: 1px solid var(--edge); border-radius: 8px;
             padding: 8px 12px; min-width: 260px; max-width: 420px; }
   #sf-run .bar { height: 6px; border-radius: 3px; background: var(--edge); margin-top: 6px; overflow: hidden; }
@@ -688,16 +690,6 @@ __DETAILS__
     }, delay);
   };
   const box = document.getElementById("sf-run");
-  // the map starts below the whole box, so it never covers the title; the gap only grows, so the map doesn't
-  // jump each time a busy station's row comes and goes
-  const mapEl = document.getElementById("map");
-  let gap = 0;
-  const clear = () => {
-    gap = Math.max(gap, Math.ceil(box.getBoundingClientRect().bottom + 12));
-    if (mapEl.style.marginTop !== gap + "px") mapEl.style.marginTop = gap + "px";
-  };
-  new ResizeObserver(clear).observe(box);
-  clear();
   const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
   const clock = secs => { secs = Math.round(secs); const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60;
     const ss = String(secs % 60).padStart(2, "0");
