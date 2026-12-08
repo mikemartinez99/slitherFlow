@@ -857,7 +857,12 @@ __DETAILS__
     if (r.right > innerWidth - pad) panel.style.left = Math.max(pad, innerWidth - pad - r.width) + "px";
     if (r.bottom > innerHeight - pad) panel.style.top = Math.max(pad, innerHeight - pad - r.height) + "px";
   };
-  code.addEventListener("click", e => { e.stopPropagation(); showCode(!panel.classList.contains("code")); });
+  code.addEventListener("click", e => {             // the code or the details, not both
+    e.stopPropagation();
+    const on = !panel.classList.contains("code");
+    if (on && panel.classList.contains("details")) showDetails(false);
+    showCode(on);
+  });
   // Details, beside Show code: the rule's jobs, requests, times and (from sacct, on asking) what they used
   const more = document.createElement("button"), sec = document.createElement("div");
   more.type = "button"; more.id = "panel-details"; more.textContent = "Details";
@@ -900,7 +905,12 @@ __DETAILS__
     dFetch(false).then(() => dFetch(true));
     dTimer = setInterval(() => dFetch(true), 60000);
   };
-  more.addEventListener("click", e => { e.stopPropagation(); showDetails(!panel.classList.contains("details")); });
+  more.addEventListener("click", e => {
+    e.stopPropagation();
+    const on = !panel.classList.contains("details");
+    if (on) showCode(false);
+    showDetails(on);
+  });
   new MutationObserver(() => {                     // the panel closed (×, Esc): stop asking sacct
     if (panel.style.display !== "block" && panel.classList.contains("details")) showDetails(false);
   }).observe(panel, {attributes: true, attributeFilter: ["style"]});
