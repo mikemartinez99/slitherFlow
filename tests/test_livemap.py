@@ -678,6 +678,12 @@ def test_news_is_more_failed_jobs_and_the_end_of_the_run_and_never_the_first_sna
     assert [n["title"] for n in both] == ["1 job failed at Trim", "The run failed"]
     assert both[1]["body"] == "12 of 40 jobs done · 1 failed"
     assert news(_snap(12, rules=rules()), _snap(12, ended="stopped", rules=rules()))[0]["title"] == "The run was stopped"
+    # a filter: the rules' counts are one sample's, the failures the whole run's, so no station can be named
+    filtered = {**_snap(12, failed=1, rules=rules(align=1)), "filter": {"value": "A"}}
+    assert news({**_snap(12, rules=rules()), "filter": {"value": "A"}}, filtered)[0]["title"] == "1 job failed"
+    # a replay is history: nothing to tell anyone
+    assert news({**_snap(10, rules=rules()), "replay": {}}, {**_snap(12, failed=1, ended="failed", rules=rules(align=1)),
+                                                              "replay": {}}) == []
 
 
 def test_notify_is_on_the_live_page_only(project):
@@ -1233,3 +1239,46 @@ def test_a_replay_hides_the_tools_that_need_the_live_run(project):
     page = live_page(m, project, sources, geometry(m, sources))
     rule = re.search(r"\n\s*(\.sf-replay #sf-[a-z]+(?:,\s*\.sf-replay #sf-[a-z]+)*)\s*{ display: none; }", page)
     assert rule and sorted(re.findall(r"#(sf-[a-z]+)", rule.group(1))) == ["sf-notify", "sf-save", "sf-time", "sf-tune"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_live_script_declares_what_draw_reads_before_a_saved_page_stops(project):
+    # a saved page draws once and stops before the rest of the script runs: what draw() reads must exist by then
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    stop = page.index("if (F) {")
+    for name in ("timeOn",):
+        declared = re.search(r"\blet [^;]*\b" + name + r"\b", page)
+        assert declared and declared.start() < stop
+
+
+def test_a_saved_page_keeps_the_filter_and_says_so(tmp_path, project):
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    assert 'location.href = "snapshot.html" + (Q.w ? "?w=" + encodeURIComponent(Q.w) : "")' in page
+    log = tmp_path / "run.log"
+    log.write_text(LOCAL_RUN)
+    run = LiveRun(LocalLog(log), RunState({"download", "make_samples"}), "auto", {"download", "make_samples"})
+    srv = start_live_server(page, run, port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        html = urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/snapshot.html?w=nothing").read()
+        frozen = json.loads(re.search(r"window.sfFrozen = (.*?);</script>", html.decode()).group(1))
+        assert frozen["snap"]["filter"]["value"] == "nothing"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_details_row_count_in_other_digits_is_not_a_crash(tmp_path):
+    log = tmp_path / "run.log"
+    log.write_text(LOCAL_RUN)
+    run = LiveRun(LocalLog(log), RunState({"download"}), "auto", {"download"})
+    srv = start_live_server("<html></html>", run, port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        d = json.load(urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/details?rule=download&rows=%C2%B2"))
+        assert d["rule"] == "download"
+    finally:
+        srv.shutdown()
+        srv.server_close()

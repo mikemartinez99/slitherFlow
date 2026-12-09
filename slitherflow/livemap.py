@@ -354,7 +354,7 @@ def make_live_handler(page, run):
                 run.step(time.time())
                 n = q.get("rows", ["200"])[0]
                 d = run.details(q.get("rule", [""])[0], usage=q.get("usage", ["0"])[0] == "1",
-                                rows=min(int(n), 100_000) if n.isdigit() else 200)
+                                rows=min(int(n), 100_000) if n.isascii() and n.isdigit() else 200)
                 if d is None:
                     self.send_error(404)
                 else:
@@ -392,7 +392,8 @@ def make_live_handler(page, run):
                 run.step(time.time())
                 now = time.time()
                 name = time.strftime("slitherflow-snapshot-%Y-%m-%d-%H%M.html", time.localtime(now))
-                self._send("text/html; charset=utf-8", frozen_page(page, run.snapshot(now), now),
+                w = parse_qs(url.query).get("w", [""])[0] or None      # a filter on: the page as it showed it
+                self._send("text/html; charset=utf-8", frozen_page(page, run.snapshot(now, w=w), now),
                            {"Content-Disposition": f'attachment; filename="{name}"'})
             elif url.path == "/wildcards":
                 run.step(time.time())
@@ -872,10 +873,11 @@ const sfTitle = (snap, base) => {
 // the stations in `names`, rule -> station name, in map order) and the run ended. Nothing for the first snapshot:
 // what it shows was there before the page opened
 const sfNews = (prev, snap, names) => {
-  if (!prev) return [];
+  if (!prev || snap.replay) return [];            // a replay is history
   const out = [], rose = snap.failed - prev.failed, jobs = `${snap.done} of ${snap.total} jobs done`;
   if (rose > 0) {
-    const at = Object.keys(names).filter(r => snap.rules[r] && snap.rules[r].failed > ((prev.rules[r] || {}).failed || 0))
+    // (a filter's counts are one sample's and the failures the whole run's: no station can be named then)
+    const at = snap.filter ? [] : Object.keys(names).filter(r => snap.rules[r] && snap.rules[r].failed > ((prev.rules[r] || {}).failed || 0))
       .map(r => names[r]);
     out.push({title: `${rose} job${rose === 1 ? "" : "s"} failed${at.length ? " at " + at.join(", ") : ""}`,
               body: `${snap.failed} failed so far · ${jobs}`});
@@ -1310,7 +1312,7 @@ __LABELS__
         (e.target.closest && e.target.closest("#panel, #help, input, select, textarea"))) return;
     if (e.key.startsWith("Arrow") || "+=-_0".includes(e.key)) letGo();
   });
-  let prev = null, last = null;
+  let prev = null, last = null, timeOn = false;   // (timeOn: the Time tool's; draw reads it, even on a saved page)
   const draw = snap => {
     const started = snap.total > 0;                // before the Job stats table, every station is waiting
     // none on the first snapshot, nor for a big jump (catching up on a log already written): that's not news
@@ -1522,13 +1524,16 @@ __LABELS__
   new MutationObserver(() => { showCode(false); if (panel.classList.contains("details")) showDetails(false); })
     .observe(document.getElementById("panel-body"), {childList: true});
   tool("sf-save", "Save", "Download this view of the run as a page that opens without slitherflow",
-       () => { location.href = "snapshot.html"; });
+       () => { location.href = "snapshot.html" + (Q.w ? "?w=" + encodeURIComponent(Q.w) : ""); });
   if (F) {                                         // the tools and Details need the server
     box.querySelector(".tools").style.display = "none";
     more.style.display = "none";
     last = F.snap;
     draw(last);
     status(last, null);
+    const f = last.filter;                         // saved while following one sample: the stations count only it
+    if (f) box.querySelector(".notes").insertAdjacentHTML("beforeend",
+      `<p>Stations show only the jobs with <b>${esc(f.value)}</b>: ${f.done} of ${f.jobs} seen so far done</p>`);
     return;
   }
   // what /state is asked: Q.at (a replay's log time) and Q.w (a wildcard value to follow), set by their tools;
@@ -1539,7 +1544,16 @@ __LABELS__
   let asked = 0, answered = 0;
   // the next snapshot is not news (no tokens for what changed), nor is an answer already on its way
   const forget = () => { prev = null; answered = asked + 1; };
+  let asking = false, again = false;
   const ask = async () => {                        // a poll, or at once (a scrub): a later answer wins
+    // one question at a time: a slider dragged across a big replay would otherwise queue up a slow answer for
+    // every place it passed; the latest is asked once this one is in
+    if (asking) { again = true; return; }
+    asking = true;
+    try { await askNow(); } finally { asking = false; }
+    if (again) { again = false; ask(); }
+  };
+  const askNow = async () => {
     const n = ++asked;
     let lost = null;
     try {
@@ -1555,7 +1569,6 @@ __LABELS__
   };
   // Time: each station's fill shows the share of a typical job's life spent waiting in the queue, from the
   // snapshot's per-rule typical wait and run (no extra request); stations without them are left plain
-  let timeOn = false;
   const legend = document.createElement("div");
   legend.className = "legend";
   box.querySelector(".tools").before(legend);

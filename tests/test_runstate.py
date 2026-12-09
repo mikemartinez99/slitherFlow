@@ -706,3 +706,4 @@ def test_the_tuning_sample_is_each_rules_latest_finished_jobs_last_attempt_only(
     got = s.tuning_ids(30, 2000)
     assert got["align"] == [str(5000 + i) for i in range(39, 9, -1)] and got["plots"] == ["6001"]
     assert sum(map(len, s.tuning_ids(30, 20).values())) <= 20                  # a cap over all the rules
+    assert sum(map(len, s.tuning_ids(30, 1).values())) == 1                    # even with more rules than the cap

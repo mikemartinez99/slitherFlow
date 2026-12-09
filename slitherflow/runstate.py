@@ -297,6 +297,8 @@ class RunState:
                 done.setdefault(r["rule"], []).append((r["finished"] or self.first or 0, r["attempts"][-1]))
         n = min(per_rule, max(1, cap // max(len(done), 1)))
         key = lambda x: (x[0], int(x[1]) if x[1].isdigit() else 0)
+        if len(done) > cap:                          # more rules than the cap: those that finished a job last
+            done = dict(sorted(done.items(), key=lambda kv: max(kv[1], key=key), reverse=True)[:cap])
         return {rule: [ext for _, ext in sorted(xs, key=key, reverse=True)[:n]] for rule, xs in done.items()}
 
     def tuning_local(self, per_rule):
