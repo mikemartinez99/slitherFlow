@@ -249,13 +249,21 @@ def make_live_handler(page, run):
             elif url.path == "/state":
                 run.step(time.time())
                 self._send("application/json", json.dumps(run.snapshot(time.time())))
+            elif url.path == "/snapshot.html":
+                run.step(time.time())
+                now = time.time()
+                name = time.strftime("slitherflow-snapshot-%Y-%m-%d-%H%M.html", time.localtime(now))
+                self._send("text/html; charset=utf-8", frozen_page(page, run.snapshot(now), now),
+                           {"Content-Disposition": f'attachment; filename="{name}"'})
             else:
                 self.send_error(404)
 
-        def _send(self, content_type, text):
+        def _send(self, content_type, text, headers=None):
             body = text.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", content_type)
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -265,6 +273,14 @@ def make_live_handler(page, run):
             pass
 
     return Handler
+
+
+def frozen_page(page, snap, taken):
+    """The live page with snapshot `snap`, taken at `taken` (seconds since the epoch), built in: it draws that once
+    and asks no server for anything, so it can be kept as a file."""
+    data = json.dumps({"snap": snap, "taken": taken}).replace("<", "\\u003c")    # as for __GEO__
+    top, sep, rest = page.partition("</head>")
+    return f"{top}<script>window.sfFrozen = {data};</script>\n{sep}{rest}"
 
 
 def start_live_server(page, run, port):
@@ -389,6 +405,8 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
                    and when the run ends; it asks your permission first</dd>
   <dt>Follow</dt><dd>With <b>Follow</b> on, the view moves to keep the stations with jobs running in sight, at the
                    zoom you chose. Dragging, scrolling or a key that moves the map turns it off</dd>
+  <dt>Save</dt><dd>Downloads the page as it is now, to open later or send to someone, with no slitherflow
+                   needed. It shows the run as it was; it doesn't follow it</dd>
 """
 
 # The --html page's words that the live page changes: a station's panel shows its jobs, and its code only on asking
@@ -673,6 +691,15 @@ const sfFollow = (view, boxes) => {
   const mid = (c, from, size) => c >= from + 0.2 * size && c <= from + 0.8 * size;
   return mid(cx, view.x, view.w) && mid(cy, view.y, view.h) ? null : {x: cx - view.w / 2, y: cy - view.h / 2};
 };
+// when a snapshot was taken (seconds since the epoch), as "9 Dec 2026, 14:05", in `timeZone` (the viewer's if none)
+const sfTaken = (secs, timeZone) => {
+  const p = {};
+  for (const {type, value} of new Intl.DateTimeFormat("en-GB", {year: "numeric", month: "numeric", day: "numeric",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone}).formatToParts(new Date(secs * 1000)))
+    p[type] = value;
+  const month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[p.month - 1];
+  return `${+p.day} ${month} ${p.year}, ${p.hour}:${p.minute}`;
+};
 """
 
 LIVE_JS = """
@@ -904,8 +931,9 @@ __LABELS__
   const clock = secs => { secs = Math.round(secs); const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60;
     const ss = String(secs % 60).padStart(2, "0");
     return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`; };
+  const F = window.sfFrozen;                       // a saved snapshot: no server to ask
   const status = (snap, lost) => {
-    const notes = [];
+    const notes = F ? [["", `Snapshot of ${sfTaken(F.taken)}`]] : [];
     if (snap) {
       const pct = snap.total ? Math.round(100 * snap.done / snap.total) : 0;
       box.className = snap.failed || snap.ended === "failed" || snap.ended === "stopped" ? "failed" : "";
@@ -1215,6 +1243,16 @@ __LABELS__
   }).observe(panel, {attributes: true, attributeFilter: ["style"]});
   new MutationObserver(() => { showCode(false); if (panel.classList.contains("details")) showDetails(false); })
     .observe(document.getElementById("panel-body"), {childList: true});
+  tool("sf-save", "Save", "Download this view of the run as a page that opens without slitherflow",
+       () => { location.href = "snapshot.html"; });
+  if (F) {                                         // the tools and Details need the server
+    box.querySelector(".tools").style.display = "none";
+    more.style.display = "none";
+    last = F.snap;
+    draw(last);
+    status(last, null);
+    return;
+  }
   const poll = async () => {
     let lost = null;
     try {

@@ -76,6 +76,10 @@ The tab's title shows how far the run is, for example `38% · My pipeline`. It g
 
 On a big map, zoom in until the labels are readable and click **Follow**, at the foot of the box. After each update the view then glides to the stations with jobs running or failed (or queued, when nothing is running), keeping your zoom; it moves only once their centre has left the middle of the view. With "reduce motion" set on your computer it jumps instead of gliding. Moving the map yourself (a click or drag on it, scrolling, or the arrow, zoom and `0` keys) turns Follow off; the **+**, **−** and **Fit** buttons don't, so you can change the zoom while following. Follow starts off each time the page is opened.
 
+## Saving a snapshot
+
+**Save**, at the foot of the box, downloads the page as it is at that moment, as `slitherflow-snapshot-<date>-<time>.html`. It opens in any browser with no slitherflow running, so you can keep it or send it to someone: the map, the box and the stations' counts and code are there as they were, and the box says when the snapshot was taken. It doesn't follow the run, and it has no **Details** (that needs the server) and none of the box's buttons.
+
 ## Following a controller job's log
 
 If you run Snakemake itself as a cluster job, give `--log` the console log of that job (the file its output goes to) instead of Snakemake's own. These repeat every message with a prefix such as `INFO:snakemake.logging:`; slitherFlow ignores the repeats, so both kinds of log work.

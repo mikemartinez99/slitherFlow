@@ -706,3 +706,49 @@ def test_follow_is_on_the_live_page_only(project):
     page = live_page(m, project, sources, geometry(m, sources))
     assert 'tool("sf-follow", "Follow"' in page and "<dt>Follow</dt>" in page
     assert "sf-follow" not in m.html(project, sources)
+
+
+# ---- Snapshot ------------------------------------------------------------------------------------------------
+def test_a_frozen_page_carries_its_snapshot_before_the_live_script():
+    page = "<html><head><title>T</title></head><body><script>live</script></body></html>"
+    out = slitherflow.livemap.frozen_page(page, {"queue_note": "</script><!--"}, 1796825100)
+    assert out.count("window.sfFrozen = ") == 1 and out.index("sfFrozen") < out.index("live")
+    assert "</script><!--" not in out and "\\u003c/script>\\u003c!--" in out
+    data = re.search(r"window.sfFrozen = (.*?);</script>", out).group(1)
+    assert json.loads(data) == {"snap": {"queue_note": "</script><!--"}, "taken": 1796825100}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_snapshot_says_when_it_was_taken(tmp_path):
+    out = _node(tmp_path, "process.stdout.write([1796825100, 1788422820].map(t => sfTaken(t, 'UTC')).join('|'));")
+    assert out == "9 Dec 2026, 14:05|3 Sep 2026, 08:07"
+
+
+def test_snapshot_html_is_the_live_page_with_the_run_so_far_as_a_download(tmp_path, project):
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    log = tmp_path / "run.log"
+    log.write_text(LOCAL_RUN)
+    run = LiveRun(LocalLog(log), RunState({"download", "make_samples"}), "auto", {"download", "make_samples"})
+    srv = start_live_server(page, run, port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        resp = urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/snapshot.html")
+        assert resp.headers["Content-Type"] == "text/html; charset=utf-8"
+        assert re.fullmatch(r'attachment; filename="slitherflow-snapshot-\d{4}-\d\d-\d\d-\d{4}\.html"',
+                            resp.headers["Content-Disposition"])
+        html = resp.read().decode("utf-8")
+        frozen = json.loads(re.search(r"window.sfFrozen = (.*?);</script>", html).group(1))
+        assert frozen["snap"]["done"] == 3 and frozen["snap"]["ended"] == "finished"   # the log, read first
+        assert abs(frozen["taken"] - time.time()) < 60
+        assert html.replace(re.search(r"<script>window.sfFrozen = .*?</script>\n", html).group(0), "") == page
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_save_is_on_the_live_page_only(project):
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    assert 'tool("sf-save", "Save"' in page and "<dt>Save</dt>" in page and "sfFrozen" in page
+    assert "sf-save" not in m.html(project, sources) and "sfFrozen" not in m.html(project, sources)
