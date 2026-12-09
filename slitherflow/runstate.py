@@ -8,6 +8,7 @@
     s.group_rules()                             # {group: {rules}} learned so far, for the scheduler
     s.snapshot(now=time.time())                 # -> dict, see snapshot()
 """
+import math
 from datetime import timedelta
 from pathlib import PurePosixPath
 
@@ -27,6 +28,47 @@ def _median(xs):
         return None
     m = len(xs) // 2
     return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
+
+
+def suggest_mem_mb(peak):
+    """A memory request (MB) for a rule: 3 x its peak, rounded up to 256 MB to 1 GB, 1 GB to 16 GB, else 4 GB."""
+    if peak is None:
+        return None
+    mb = 3 * peak / (1 << 20)
+    step = 256 if mb <= 1024 else 1024 if mb <= 16384 else 4096
+    return max(256, -(-int(math.ceil(mb)) // step) * step)
+
+
+def suggest_runtime_min(longest):
+    """A time limit (minutes) for a rule: 2 x its longest job, rounded up to 5 minutes to an hour, 30 minutes to
+    6 hours, else an hour."""
+    if longest is None:
+        return None
+    m = 2 * longest / 60
+    step = 5 if m <= 60 else 30 if m <= 360 else 60
+    return max(5, -(-int(math.ceil(m)) // step) * step)
+
+
+def tune(rule, done, jobs, wait=None):
+    """A row of the tuning report from a sample of a rule's finished jobs ({elapsed, max_rss, cpu_time, cpus,
+    mem_req, limit}): what they asked for, used and took, and what to ask for. `flag`: "over" when the memory asked
+    for is more than 5x the peak, "tight" when under 1.5x."""
+    asks = [(j.get("cpus"), j.get("mem_req"), j.get("limit")) for j in jobs]
+    asks = [a for a in asks if any(a)]
+    cpus, mem, limit = max(set(asks), key=asks.count) if asks else (None, None, None)
+    times = sorted(j["elapsed"] for j in jobs if j.get("elapsed") is not None)
+    peaks = [j["max_rss"] for j in jobs if j.get("max_rss") is not None]
+    used = [j for j in jobs if j.get("cpu_time") is not None and j.get("elapsed") and j.get("cpus")]
+    peak = max(peaks) if peaks else None
+    flag = None
+    if peak and mem:
+        flag = "over" if mem > 5 * peak else "tight" if mem < 1.5 * peak else None
+    return {"rule": rule, "done": done, "sampled": len(jobs), "asked": {"cpus": cpus, "mem": mem, "limit": limit},
+            "peak": peak, "longest": times[-1] if times else None, "typical": _median(times),
+            "cpu_eff": round(sum(j["cpu_time"] for j in used) / sum(j["elapsed"] * j["cpus"] for j in used), 3)
+            if used else None, "wait": wait,
+            "mem_mb": suggest_mem_mb(peak), "runtime": suggest_runtime_min(times[-1] if times else None),
+            "flag": flag}
 
 
 class RunState:
@@ -220,6 +262,27 @@ class RunState:
         if r is None:
             return False, None
         return True, self.ext_log.get(r["attempts"][-1]) if r["attempts"] else r.get("log")
+
+    def tuning_ids(self, per_rule, cap):
+        """{rule: [scheduler ids]}: the last attempt of each rule's latest finished jobs, at most `per_rule` a rule
+        and about `cap` in all. Group jobs are left out: their figures are the whole group's."""
+        done = {}
+        for job, r in self.jobs.items():
+            if r["done"] and r["attempts"] and r["rule"] and r["attempts"][-1] not in self.group_of:
+                done.setdefault(r["rule"], []).append((r["finished"] or self.first or 0, r["attempts"][-1]))
+        n = min(per_rule, max(1, cap // max(len(done), 1)))
+        key = lambda x: (x[0], int(x[1]) if x[1].isdigit() else 0)
+        return {rule: [ext for _, ext in sorted(xs, key=key, reverse=True)[:n]] for rule, xs in done.items()}
+
+    def tuning_local(self, per_rule):
+        """{rule: [(job, seconds by the log, benchmark file or None)]}: each rule's latest jobs finished here."""
+        done = {}
+        for job, r in self.jobs.items():
+            if r["done"] and not r["attempts"] and r["rule"] and r["started"] and r["finished"]:
+                done.setdefault(r["rule"], []).append(
+                    (r["finished"], job, (r["finished"] - r["started"]).total_seconds(), r.get("benchmark")))
+        return {rule: [x[1:] for x in sorted(xs, key=lambda x: x[0], reverse=True)[:per_rule]]
+                for rule, xs in done.items()}
 
     def bench_for(self, rule, n):
         """([(job, benchmark file)] of `rule`'s jobs finished here, the latest first, at most `n`; how many there are)."""

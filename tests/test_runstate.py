@@ -655,3 +655,54 @@ def test_a_group_jobs_wait_counts_for_each_of_its_rules():
                 now=T0 + 50)
     t = s.snapshot(now=T0 + 50)["time"]
     assert t["align"]["wait"] == t["plots"]["wait"] == 35
+
+
+# ---- the tuning report ------------------------------------------------------------------------------------------
+from slitherflow.runstate import tune, suggest_mem_mb, suggest_runtime_min    # noqa: E402
+
+MiB, GiB = 1 << 20, 1 << 30
+
+
+def test_suggested_memory_is_three_times_the_peak_rounded_up():
+    assert suggest_mem_mb(None) is None
+    assert suggest_mem_mb(10 * MiB) == 256                       # never below 256 MB
+    assert suggest_mem_mb(200 * MiB) == 768                      # 600 -> the next 256 MB
+    assert suggest_mem_mb(int(2.2 * GiB)) == 7168                # 6.6 GB -> the next GB
+    assert suggest_mem_mb(10 * GiB) == 32768                     # 30 GB -> the next 4 GB
+
+
+def test_suggested_runtime_is_twice_the_longest_rounded_up():
+    assert suggest_runtime_min(None) is None
+    assert suggest_runtime_min(20) == 5 and suggest_runtime_min(700) == 25          # minutes: the next 5
+    assert suggest_runtime_min(3 * 3600) == 360 and suggest_runtime_min(2 * 3600 + 60) == 270     # the next 30
+    assert suggest_runtime_min(5 * 3600) == 600                                      # over 6 h: the next hour
+
+
+def test_a_tuning_row_from_finished_jobs():
+    jobs = [{"elapsed": 600, "max_rss": 2 * GiB, "cpu_time": 2400, "cpus": 8, "mem_req": 32 * GiB, "limit": 14400},
+            {"elapsed": 1200, "max_rss": 3 * GiB, "cpu_time": 4800, "cpus": 8, "mem_req": 32 * GiB, "limit": 14400},
+            {"elapsed": 900, "max_rss": None, "cpu_time": None, "cpus": 8, "mem_req": 32 * GiB, "limit": 14400}]
+    row = tune("align", 40, jobs, wait=95)
+    assert row == {"rule": "align", "done": 40, "sampled": 3, "asked": {"cpus": 8, "mem": 32 * GiB, "limit": 14400},
+                   "peak": 3 * GiB, "longest": 1200, "typical": 900, "cpu_eff": 0.5, "wait": 95,
+                   "mem_mb": 9216, "runtime": 40, "flag": "over"}     # 32 GB asked, more than 5x the 3 GB peak
+    tight = tune("a", 1, [{"elapsed": 60, "max_rss": 3 * GiB, "cpu_time": None, "cpus": 1, "mem_req": 4 * GiB,
+                           "limit": None}])
+    assert tight["flag"] == "tight" and tight["cpu_eff"] is None and tight["wait"] is None
+    assert tune("a", 1, [{"elapsed": 60, "max_rss": 1 * GiB, "cpu_time": None, "cpus": 1, "mem_req": 3 * GiB,
+                          "limit": None}])["flag"] is None
+
+
+def test_the_tuning_sample_is_each_rules_latest_finished_jobs_last_attempt_only():
+    s = RunState({"align"})
+    ev = [{"t": "stats", "counts": {"align": 40, "plots": 2}}]
+    for i in range(40):
+        ev += [sub(str(i), str(5000 + i), "align"), at(i), {"t": "done", "job": str(i), "rule": "align"}]
+    ev += [sub("p", "6000", "plots"), sub("p", "6001", "plots"), at(50), {"t": "done", "job": "p", "rule": "plots"},
+           sub("q", "6002", "plots")]                                        # still running: not a sample
+    ev += [{"t": "submitted", "job": "aaaa-1", "external": "7000",
+            "log": ".snakemake/slurm_logs/group_g_align_plots/7000.log"}]   # a group job: the whole group's figures
+    s.apply(ev, received=T0)
+    got = s.tuning_ids(30, 2000)
+    assert got["align"] == [str(5000 + i) for i in range(39, 9, -1)] and got["plots"] == ["6001"]
+    assert sum(map(len, s.tuning_ids(30, 20).values())) <= 20                  # a cap over all the rules

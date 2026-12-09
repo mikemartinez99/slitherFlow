@@ -893,3 +893,161 @@ def test_a_local_log_empty_at_first_has_its_waits_timed_from_the_start(tmp_path)
     p.write_text(DETAILS_LOG)
     run.step(1010.0)
     assert run.state.watching == 1000.0 and run.state.sub_at["600"] == 1010.0
+
+
+# ---- the tuning report -------------------------------------------------------------------------------------------
+def _many_rules_log(rules=10, each=40):
+    out = "SLURM run ID: 0b1c2d3e-0000-4000-8000-00000000abcd\nJob stats:\njob      count\n-----  -------\n"
+    out += "".join(f"r{k}  {each}\n" for k in range(rules)) + f"total  {rules * each}\n\n"
+    n = 0
+    for k in range(rules):
+        for i in range(each):
+            n += 1
+            out += (f"Job {n} has been submitted with SLURM jobid {8000 + n} (log: .snakemake/slurm_logs/rule_r{k}/"
+                    f"{8000 + n}.log).\n[Fri Dec  4 12:00:{n % 60:02d} 2026]\nFinished jobid: {n} (Rule: r{k})\n")
+    return out
+
+
+def _fake_sacct(cmd):
+    if not cmd.startswith("sacct"):
+        return ""
+    ids = cmd.split(" -j ")[1].split()[0].split(",")
+    return "".join(f"{i}|COMPLETED|00:10:00|01:00:00|4|16G||\n{i}.batch|COMPLETED|00:10:00||4||2G|00:20:00\n"
+                   for i in ids)
+
+
+def test_tuning_samples_30_jobs_a_rule_through_sacct_in_chunks_and_keeps_it(tmp_path):
+    run, calls = _details_run(tmp_path, log=_many_rules_log(), run_cmd=_fake_sacct)
+    t = run.tuning()
+    sacct = [c for c in calls if c.startswith("sacct")]
+    assert [len(c.split(" -j ")[1].split()[0].split(",")) for c in sacct] == [200, 100]
+    assert len(t["rows"]) == 10 and all(r["sampled"] == 30 and r["done"] == 40 for r in t["rows"])
+    r0 = t["rows"][0]
+    assert (r0["peak"], r0["mem_mb"], r0["runtime"], r0["flag"], r0["cpu_eff"]) == (2 << 30, 6144, 20, "over", 0.5)
+    assert run.tuning() is t and len(calls) == 2                        # kept 5 minutes
+
+
+def test_two_tuning_requests_share_one_computation(tmp_path):
+    gate = threading.Event()
+
+    def slow(cmd):
+        gate.wait(5)
+        return _fake_sacct(cmd)
+    run, calls = _details_run(tmp_path, log=_many_rules_log(2, 5), run_cmd=slow)
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(run.tuning())) for _ in range(3)]
+    for t in ts:
+        t.start()
+    time.sleep(0.2)
+    gate.set()
+    for t in ts:
+        t.join(5)
+    assert len(out) == 3 and sum(c.startswith("sacct") for c in calls) == 1
+
+
+def test_a_hanging_tuning_does_not_hold_up_state_and_state_never_starts_it(tmp_path):
+    started, release = threading.Event(), threading.Event()
+
+    def hang(cmd):
+        if cmd.startswith("sacct"):
+            started.set()
+            release.wait(10)
+        return _fake_sacct(cmd)
+    run, calls = _details_run(tmp_path, log=_many_rules_log(2, 5), run_cmd=hang)
+    srv, url = _serve(run)
+    for _ in range(2):
+        json.load(urllib.request.urlopen(url + "/state"))
+        run.poll_queue()
+    assert all(c.startswith("squeue") for c in calls)
+    t = threading.Thread(target=lambda: urllib.request.urlopen(url + "/tuning").read(), daemon=True)
+    try:
+        t.start()
+        assert started.wait(5)
+        t0 = time.time()
+        json.load(urllib.request.urlopen(url + "/state"))
+        assert time.time() - t0 < 1
+    finally:
+        release.set()
+        t.join(5)
+    try:
+        got = json.load(urllib.request.urlopen(url + "/tuning"))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert got["slurm"] and got["per_rule"] == 30 and [r["rule"] for r in got["rows"]] == ["r0", "r1"]
+
+
+def test_a_failed_sacct_gives_a_tuning_note_and_is_not_kept(tmp_path):
+    def boom(cmd):
+        if cmd.startswith("sacct"):
+            raise subprocess.CalledProcessError(1, cmd, stderr=b"sacct: error: slurmdbd down")
+        return ""
+    run, calls = _details_run(tmp_path, log=_many_rules_log(1, 3), run_cmd=boom)
+    assert run.tuning()["note"].startswith("could not read job details") and run.tuning()["rows"] == []
+    assert sum(c.startswith("sacct") for c in calls) == 2
+
+
+def test_tuning_on_a_local_run_uses_the_log_and_benchmark_files(tmp_path):
+    run, calls = _bench_run(tmp_path, 3)
+    t = run.tuning()
+    assert len(calls) == 1 and not t["slurm"] and "SLURM" in t["note"]
+    row = t["rows"][0]
+    assert row["rule"] == "plots" and row["peak"] == 300 << 20 and row["longest"] == 12.0 and row["mem_mb"] == 1024
+
+
+def test_tuning_on_a_local_run_without_benchmarks_runs_nothing(tmp_path):
+    run, calls = _details_run(tmp_path, kind="none", log=LOCAL_RUN)
+    t = run.tuning()
+    assert calls == [] and {r["rule"] for r in t["rows"]} == {"download", "make_samples"}
+    assert all(r["peak"] is None and r["longest"] is not None for r in t["rows"])
+
+
+def test_tuning_reads_at_most_400_benchmark_files_in_one_command(tmp_path):
+    p = tmp_path / "run.log"
+    rules = 20
+    log = "Job stats:\njob  count\n---  -----\n" + "".join(f"b{k}  30\n" for k in range(rules)) + "total  600\n\n"
+    for n in range(600):
+        log += (f"[Fri Dec  4 12:00:00 2026]\nrule b{n // 30}:\n    jobid: {n}\n    benchmark: bench/{n}.tsv\n\n"
+                f"[Fri Dec  4 12:00:05 2026]\nFinished jobid: {n} (Rule: b{n // 30})\n")
+    p.write_text(log)
+    source, calls = LocalLog(p), []
+    source.run = lambda cmd: calls.append(cmd) or ""
+    run = LiveRun(source, RunState(set()), "none", set())
+    run.step(time.time())
+    t = run.tuning()
+    assert len(calls) == 1 and calls[0].count(".tsv") == 400 and len(calls[0]) < 64 * 1024
+    assert len(t["rows"]) == 20 and all(r["longest"] is not None for r in t["rows"])
+
+
+TUNING = {"slurm": True, "per_rule": 30, "computed": 1, "note": None, "rows": [
+    {"rule": "align", "done": 400, "sampled": 30, "asked": {"cpus": 8, "mem": 32 * GiB, "limit": 14400},
+     "peak": 3 * GiB, "longest": 5400, "typical": 3000, "cpu_eff": 0.42, "wait": 610, "mem_mb": 10240, "runtime": 180,
+     "flag": "over"},
+    {"rule": "sort_<bam>", "done": 2, "sampled": 2, "asked": {"cpus": 1, "mem": 4 * GiB, "limit": 3600},
+     "peak": int(3.5 * GiB), "longest": 100, "typical": 90, "cpu_eff": None, "wait": None, "mem_mb": 11264,
+     "runtime": 5, "flag": "tight"},
+    {"rule": "plots", "done": 1, "sampled": 0, "asked": {"cpus": None, "mem": None, "limit": None}, "peak": None,
+     "longest": None, "typical": None, "cpu_eff": None, "wait": None, "mem_mb": None, "runtime": None, "flag": None}]}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_tuning_yaml_is_a_profiles_set_resources_block(tmp_path):
+    out = _node(tmp_path, f"process.stdout.write(sfYaml({json.dumps(TUNING['rows'])}));")
+    assert out == ("set-resources:\n  align:\n    mem_mb: 10240\n    runtime: 180\n"
+                   "  sort_<bam>:\n    mem_mb: 11264\n    runtime: 5\n")
+    assert _node(tmp_path, "process.stdout.write(sfYaml([]));") == ""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_tuning_table(tmp_path):
+    html = _node_esc(tmp_path, f"process.stdout.write(sfTuning({json.dumps(TUNING)}));")
+    rows = html.split("<tr")[2:]
+    assert "align" in rows[0] and "400 <small>(30 sampled)</small>" in rows[0] and "8 cores · 32 GB · 4:00:00" in rows[0]
+    assert ">3 GB" in rows[0] and 'class="over"' in rows[0] and "asks 11×" in rows[0]
+    assert "50 min" in rows[0] and "1:30:00" in rows[0] and "42%" in rows[0] and "10 min" in rows[0]
+    assert "10 GB" in rows[0] and "3:00:00" in rows[0]
+    assert "sort_&lt;bam&gt;" in rows[1] and 'class="tight"' in rows[1] and "asks 1.1×" in rows[1]
+    assert "plots" in rows[2] and "(0 sampled)" in rows[2] and "1 core ·" in rows[1] and "typical 2 min" in rows[1]
+    assert "the 30 latest finished jobs" in html and "3× the peak" in html and "2× the longest" in html
+    empty = _node_esc(tmp_path, "process.stdout.write(sfTuning({rows: [], note: 'Without SLURM <x>', per_rule: 30}));")
+    assert "No finished jobs yet" in empty and "Without SLURM &lt;x&gt;" in empty

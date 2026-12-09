@@ -82,6 +82,21 @@ slitherFlow also times how long each SLURM job waited in the queue: from when it
 
 None of this costs the scheduler anything: it comes from the `squeue` call already made every `--queue-interval` seconds.
 
+## Tuning the resources you ask for
+
+The **Tuning** button at the foot of the box opens a report with one row per rule that has finished jobs: how many finished, what they asked for (cores, memory, time limit), their peak memory, typical and longest run time, CPU use (CPU time ÷ (run time × cores)), typical wait in the queue, and a suggestion: memory 3× the peak and a time limit 2× the longest job, rounded up. A memory request more than 5× the peak, or under 1.5× it, is marked. **Copy as YAML** copies the suggestions as a block for a [Snakemake profile](https://snakemake.readthedocs.io/en/stable/executing/cli.html#profiles):
+
+```yaml
+set-resources:
+  align:
+    mem_mb: 10240
+    runtime: 180
+```
+
+Read the suggestions as a starting point: they come from a sample, and a rule whose inputs vary in size may need more.
+
+The report is made only when you open it. On SLURM it asks `sacct` about the last try of each rule's 30 latest finished jobs (fewer each when there are many rules: 2,000 jobs at most in all, asked 200 at a time), and the report says how many jobs each row is from. It is kept for 5 minutes, and if several pages ask at once they share one lookup. Group jobs are left out, as their figures are the whole group's. Without SLURM, the run times come from the log, and memory from the rules' benchmark files (up to 400, read in one command) where there are any.
+
 ## Following a controller job's log
 
 If you run Snakemake itself as a cluster job, give `--log` the console log of that job (the file its output goes to) instead of Snakemake's own. These repeat every message with a prefix such as `INFO:snakemake.logging:`; slitherFlow ignores the repeats, so both kinds of log work.

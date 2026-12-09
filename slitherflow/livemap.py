@@ -23,7 +23,7 @@ from .interactive import match_rules, rule_sources
 from .maps import draw, load_spec
 from .style import THEME_ROLES, THEMES
 from .runlog import LogReader
-from .runstate import RunState
+from .runstate import RunState, tune
 from .schedulers import FAILURES, Slurm, _why, make_scheduler, read_benchmarks
 
 
@@ -113,6 +113,8 @@ def _nearest(pts, box):
 
 MAX_IDS, USAGE_TTL = 200, 60                  # sacct: one call of 200 jobs at most, kept a minute
 JOBLOG_LINES, JOBLOG_BYTES = 80, 16384        # the end of a failed job's log, on asking
+TUNING_PER_RULE, TUNING_MAX, TUNING_TTL = 30, 2000, 300     # the tuning report: a sample per rule, kept 5 minutes
+TUNING_BENCH = 400                            # benchmark files in its one command: one shell word stays well under 128 KB
 
 
 class LiveRun:
@@ -130,6 +132,7 @@ class LiveRun:
         self.wake, self.stop = threading.Event(), threading.Event()
         self.thread = None
         self._usage, self._fetching = {}, {}             # rule -> (time, usage, note); rule -> Event while fetching
+        self._tuning, self._tuning_busy = None, None     # the latest tuning report; an Event while one is made
         self._make_scheduler(None)
 
     def _make_scheduler(self, run_id):
@@ -216,6 +219,60 @@ class LiveRun:
             with self.lock:
                 self._fetching.pop(rule).set()
 
+    def tuning(self):
+        """The tuning report (see tune()): made on request, outside the lock, one at a time (a request meanwhile
+        waits for it), and kept TUNING_TTL seconds. On SLURM, sacct is asked about the last attempt of each rule's
+        latest finished jobs (TUNING_PER_RULE a rule, TUNING_MAX in all, in chunks); without it, the times come
+        from the log and memory from the rules' benchmark files, if any."""
+        while True:
+            with self.lock:
+                if self._tuning and time.time() - self._tuning["computed"] < TUNING_TTL:
+                    return self._tuning
+                busy = self._tuning_busy
+                if busy is None:
+                    busy = self._tuning_busy = threading.Event()
+                    break
+            busy.wait(TIMEOUT * (TUNING_MAX // 200 + 1) + 5)
+        try:
+            t = self._make_tuning()
+            with self.lock:
+                if t["kept"]:
+                    self._tuning = t
+            return t
+        finally:
+            with self.lock:
+                self._tuning_busy = None
+            busy.set()
+
+    def _make_tuning(self):
+        with self.lock:
+            scheduler, done = self.scheduler, dict(self.state.done)
+            waits = {rule: t["wait"] for rule, t in self.state.time_by_rule.items()}
+            slurm = isinstance(scheduler, Slurm)
+            sample = self.state.tuning_ids(TUNING_PER_RULE, TUNING_MAX) if slurm else \
+                self.state.tuning_local(TUNING_PER_RULE)
+            grouped = bool(self.state.group_of)
+        out = {"rows": [], "computed": time.time(), "slurm": slurm, "per_rule": TUNING_PER_RULE, "kept": True,
+               "note": "Group jobs are left out: their figures are the whole group's" if grouped else None}
+        if slurm:
+            try:
+                got = scheduler.details([ext for ids in sample.values() for ext in ids])
+            except FAILURES as e:
+                return dict(out, kept=False, note="could not read job details: " + _why(e).replace("squeue", "sacct"))
+            jobs = {rule: [got[ext] for ext in ids if ext in got] for rule, ids in sample.items()}
+        else:
+            files = [(job, path) for xs in sample.values() for job, _, path in xs if path][:TUNING_BENCH]
+            got, out["note"] = {}, "Without SLURM, times are from the log; memory needs SLURM, or benchmark: files"
+            try:
+                got = self._read_benchmarks(files) if files else {}
+            except FAILURES as e:
+                out.update(kept=False, note=out["note"] + "; could not read them: " +
+                           _why(e).replace("squeue", "the benchmark files"))
+            jobs = {rule: [dict(got.get(job) or {}, elapsed=(got.get(job) or {}).get("elapsed") or secs)
+                           for job, secs, _ in xs] for rule, xs in sample.items()}
+        out["rows"] = [tune(rule, done.get(rule, 0), js, waits.get(rule)) for rule, js in sorted(jobs.items())]
+        return out
+
     def joblog(self, job):
         """{"path", "text", "note"}: the end of a job's log (JOBLOG_LINES lines, JOBLOG_BYTES at most), read where
         the run is, outside the lock; None for a job the run's log doesn't know. The path is only ever one the
@@ -284,6 +341,9 @@ def make_live_handler(page, run):
                     self.send_error(404)
                 else:
                     self._send("application/json", json.dumps(d))
+            elif url.path == "/tuning":
+                run.step(time.time())
+                self._send("application/json", json.dumps(run.tuning()))
             elif url.path == "/joblog":
                 run.step(time.time())
                 got = run.joblog(parse_qs(url.query).get("id", [""])[0])
@@ -437,6 +497,10 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
                    share of a typical job's time spent queued, blue (mostly running) to magenta (mostly
                    waiting); plain: not timed yet. Waits are timed only for jobs submitted while slitherflow
                    watches, to within one queue check</dd>
+  <dt>Tuning</dt><dd>The Tuning button lists, for each rule with finished jobs, what they asked for and used,
+                   and suggests a memory request (3&times; the peak) and time limit (2&times; the longest). It
+                   asks the cluster (sacct) about up to 30 of each rule's latest finished jobs, at most every 5
+                   minutes; Copy as YAML gives a profile's <code>set-resources:</code></dd>
   <dt>Job groups</dt><dd>Stations with the same lettered badge run together in group jobs; pointing at one lights
                    up the others. The box counts each group's cluster jobs</dd>
 """
@@ -525,6 +589,26 @@ LIVE_CSS = """
   #sf-run .tools button.on { border-color: #f59e0b; }
   #sf-run .notes p { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
   #sf-run .legend:not(:empty) { margin-top: 8px; font-size: 12px; }
+  #sf-tuning { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 20; box-sizing: border-box;
+               width: max-content; max-width: 94vw; max-height: calc(100vh - 96px); overflow: auto; padding: 10px 14px;
+               font: 12.5px system-ui, sans-serif; background: var(--panel); color: var(--ink);
+               border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25); }
+  #sf-tuning[hidden] { display: none; }
+  #sf-tuning .head { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 6px; }
+  #sf-tuning .head b { font-size: 14px; }
+  #sf-tuning button { font: 12px system-ui, sans-serif; padding: 2px 8px; margin-left: 6px; border-radius: 6px;
+                      cursor: pointer; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); }
+  #sf-tuning table { border-collapse: collapse; }
+  #sf-tuning th, #sf-tuning td { text-align: left; padding: 3px 12px 3px 0; white-space: nowrap; vertical-align: top; }
+  #sf-tuning th { color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--edge); }
+  #sf-tuning td { font-variant-numeric: tabular-nums; }
+  #sf-tuning small, #sf-tuning .muted { color: var(--muted); }
+  #sf-tuning p { max-width: 760px; margin: 8px 0 0; }
+  #sf-tuning small.over { color: #b45309; font-weight: 600; }
+  #sf-tuning small.tight { color: #dc2626; font-weight: 600; }
+  :root.dark #sf-tuning small.over { color: #f59e0b; }
+  @media (prefers-color-scheme: dark) { :root:not(.light) #sf-tuning small.over { color: #f59e0b; } }
+  #sf-tuning pre { margin: 4px 0 0; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 6px; font-size: 12px; }
   #sf-run .legend .scale { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
   #sf-run .legend .scale i { flex: 1; height: 8px; border-radius: 4px; }
   #sf-run .notes p.warn { color: #b45309; }
@@ -724,6 +808,37 @@ const sfHeat = share => {
   const x = Math.max(0, Math.min(1, share)) * (SF_HEAT.length - 1), i = Math.min(Math.floor(x), SF_HEAT.length - 2);
   const [a, b] = [SF_HEAT[i], SF_HEAT[i + 1]], f = x - i;
   return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(", ")})`;
+};
+// The tuning report (the /tuning answer) as a table, and as a Snakemake profile's set-resources block
+const sfTuning = t => {
+  const rows = t.rows || [], cell = v => `<td>${v}</td>`;
+  let html = "";
+  if (rows.length) html = '<table class="tune"><tr><th>Rule</th><th>Finished</th><th>Asked for</th><th>Peak memory</th>' +
+    '<th>Run time</th><th>CPU use</th><th>Waited</th><th>Suggested</th></tr>' + rows.map(r => {
+    const a = r.asked || {};
+    const ask = [a.cpus ? `${a.cpus} core${a.cpus === 1 ? "" : "s"}` : null, a.mem ? sfMem(a.mem) : null, a.limit ? sfDur(a.limit) : null]
+      .filter(Boolean).join(" · ") || "—";
+    const x = a.mem && r.peak ? a.mem / r.peak : null;
+    const flag = r.flag && x ? ` <small class="${r.flag}">asks ${x < 10 ? x.toFixed(1) : Math.round(x)}×${
+      r.flag === "tight" ? ": tight" : ""}</small>` : "";
+    const run = r.typical != null ? `typical ${sfWait(r.typical)}, longest ${sfDur(r.longest)}` : "—";
+    const tip = [r.mem_mb ? sfMem(r.mem_mb * 1024 ** 2) : null, r.runtime ? sfDur(r.runtime * 60) : null]
+      .filter(Boolean).join(" · ") || "—";
+    return `<tr class="${r.flag || ""}">` + cell(esc(r.rule)) + cell(`${r.done} <small>(${r.sampled} sampled)</small>`) +
+      cell(ask) + cell(sfMem(r.peak) + flag) + cell(run) + cell(r.cpu_eff != null ? `${Math.round(100 * r.cpu_eff)}%` : "—") +
+      cell(r.wait != null ? sfWait(r.wait) : "—") + cell(tip) + "</tr>";
+  }).join("") + "</table>";
+  else html = '<p class="muted">No finished jobs yet</p>';
+  html += `<p class="muted">From the ${t.per_rule || 30} latest finished jobs of each rule (their last try). Suggested: ` +
+    "memory 3× the peak and time 2× the longest, rounded up. Asks over 5× the peak, or under 1.5×, are marked. " +
+    "CPU use: CPU time ÷ (run time × cores).</p>";
+  if (t.note) html += `<p class="muted">${esc(t.note)}</p>`;
+  return html;
+};
+const sfYaml = rows => {
+  const out = (rows || []).filter(r => r.mem_mb || r.runtime).map(r => `  ${r.rule}:\\n` +
+    (r.mem_mb ? `    mem_mb: ${r.mem_mb}\\n` : "") + (r.runtime ? `    runtime: ${r.runtime}\\n` : ""));
+  return out.length ? "set-resources:\\n" + out.join("") : "";
 };
 """
 DETAILS_JS += TOOLS_JS
@@ -1251,6 +1366,43 @@ __LABELS__
   };
   tool("sf-time", "Time", "Colour the stations by how much of a typical job's time is spent waiting in the queue",
        b => { timeOn = !timeOn; b.classList.toggle("on", timeOn); heat(last); });
+  // Tuning: a report on each rule's finished jobs, made by the server only when this is opened
+  const tuneBox = document.createElement("div");
+  tuneBox.id = "sf-tuning"; tuneBox.hidden = true;
+  tuneBox.setAttribute("role", "dialog"); tuneBox.setAttribute("aria-label", "Tuning report");
+  document.body.append(tuneBox);
+  let tuneData = null;
+  const tuneShow = () => {
+    const yaml = tuneData ? sfYaml(tuneData.rows) : "";
+    tuneBox.innerHTML = `<div class="head"><b>Tuning</b><span><button type="button" class="copy"${yaml ? "" : " disabled"}>` +
+      'Copy as YAML</button><button type="button" class="close" aria-label="Close" title="Close (Esc)">&times;</button></span></div>' +
+      (tuneData ? sfTuning(tuneData) + (yaml ? `<details><summary>The YAML, for a Snakemake profile</summary><pre>${
+        esc(yaml)}</pre></details>` : "") : '<p class="muted">Looking up the finished jobs…</p>');
+    tuneBox.querySelector(".close").addEventListener("click", () => tuneOpen(false));
+    const copy = tuneBox.querySelector(".copy");
+    copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(yaml); copy.textContent = "Copied"; }
+      catch (e) {                                  // no clipboard: open the YAML, selected, to copy by hand
+        const d = tuneBox.querySelector("details"); d.open = true;
+        getSelection().selectAllChildren(d.querySelector("pre")); copy.textContent = "Selected: press Ctrl-C or ⌘C";
+      }
+    });
+  };
+  const tuneOpen = async on => {
+    tuneBox.hidden = !on;
+    tuneButton.classList.toggle("on", on);
+    if (!on) return;
+    tuneData = null; tuneShow();
+    try {
+      const r = await fetch("tuning", {cache: "no-store"});
+      if (!r.ok) throw new Error(r.statusText);
+      tuneData = await r.json();
+    } catch (e) { tuneData = {rows: [], note: "could not reach the slitherflow server"}; }
+    if (!tuneBox.hidden) tuneShow();
+  };
+  const tuneButton = tool("sf-tune", "Tuning", "What each rule's finished jobs asked for and used, and what to ask for",
+                          () => tuneOpen(tuneBox.hidden));
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !tuneBox.hidden) tuneOpen(false); });
   poll();
 })();
 </script>
