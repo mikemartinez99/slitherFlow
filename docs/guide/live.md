@@ -64,7 +64,11 @@ Click a station to keep its panel open, then **Details** for its jobs: what they
 
 What is shown at once costs nothing extra: it comes from the log and from the `squeue` call already made. On SLURM, opening **Details** also asks `sacct` (and `sstat`, for running jobs) what the station's jobs used: peak memory and CPU time, and how each finished (for example `TIMEOUT` or `OUT_OF_MEMORY`, so a failed attempt shows why). That happens only while a Details section is open, at most once a minute, and only for that station's 200 jobs most worth checking (running jobs nearest a limit, then the latest to finish); `sstat`, which asks each job's compute node, only for the 50 running jobs nearest their time limit. A station with thousands of jobs lists the most telling 200 first; **Show more** loads the rest, 200 at a time. Amber marks a job that has used more than 90% of its memory or time.
 
-A group job runs several rules as one SLURM job, so its figures are the whole group's: it appears under each of its rules, labelled with its group. Without SLURM, Details shows the times from the log only.
+A group job runs several rules as one SLURM job, so its figures are the whole group's: it appears under each of its rules, labelled with its group. Without SLURM, Details shows the times from the log, and, for a rule that has a `benchmark:` file, what its jobs used (see below).
+
+### Benchmark files (runs without SLURM)
+
+If a rule has a [`benchmark:`](https://snakemake.readthedocs.io/en/stable/snakefiles/rules.html#benchmark-rules) file, Snakemake names it in the log, and on a run without SLURM **Details** reads those files to show each finished job's run time, peak memory (`max_rss`) and CPU time. They are read when Details opens (and once a minute while it stays open), for the rule's 200 latest finished jobs, in one command where the log is. A rule without benchmark files shows the times from the log only.
 
 ### Why did a job fail?
 

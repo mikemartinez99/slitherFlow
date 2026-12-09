@@ -768,3 +768,74 @@ def test_the_log_in_details_does_not_count_as_the_rules_code(project):
     page = live_page(m, project, sources, geometry(m, sources))
     assert "#panel:not(:has(pre))" not in page and "#panel:not(:has(#panel-body pre))" in page
     assert "joblog?id=" in page
+
+
+# ---- benchmark files on a run without SLURM -------------------------------------------------------------------
+BENCH_HEAD = "s\th:m:s\tmax_rss\tmax_vms\tmax_uss\tmax_pss\tio_in\tio_out\tmean_load\tcpu_time\n"
+
+
+def _bench_log(n, name=lambda i: f"benchmarks/it's {i}.tsv"):
+    out = "Job stats:\njob      count\n-----  -------\nplots  %d\ntotal  %d\n\n" % (n, n)
+    for i in range(n):
+        out += (f"[Fri Dec  4 12:{i // 60:02d}:{i % 60:02d} 2026]\nrule plots:\n    output: p{i}.pdf\n    jobid: {i}\n"
+                f"    benchmark: {name(i)}\n\n[Fri Dec  4 12:{i // 60:02d}:{i % 60:02d} 2026]\n"
+                f"Finished jobid: {i} (Rule: plots)\n")
+    return out
+
+
+def _bench_run(tmp_path, n, real=True, files=True):
+    (tmp_path / "benchmarks").mkdir(exist_ok=True)
+    for i in range(n if files else 0):
+        (tmp_path / f"benchmarks/it's {i}.tsv").write_text(BENCH_HEAD + f"{10 + i}\t0:00:10\t{100 * (i + 1)}\t1\t1\t1\t0\t0\t50\t{5 + i}\n")
+    p = tmp_path / "run.log"
+    p.write_text(_bench_log(n))
+    source, calls = LocalLog(p), []
+    shell = source.run
+    source.run = lambda cmd: calls.append(cmd) or (shell(cmd) if real else "")
+    run = LiveRun(source, RunState({"plots"}), "none", {"plots"})
+    run.step(time.time())
+    return run, calls
+
+
+def test_a_local_run_reads_benchmark_files_on_asking(tmp_path):
+    run, calls = _bench_run(tmp_path, 3)
+    assert run.details("plots", usage=False)["fetched"] is None and calls == []
+    d = run.details("plots", usage=True)
+    assert len(calls) == 1 and d["note"] is None and d["fetched"]
+    row = next(j for j in d["jobs"] if j["id"] == "2")
+    assert (row["elapsed"], row["max_rss"], row["cpu_time"]) == (12.0, 300 << 20, 7.0) and d["peak"] == 300 << 20
+    run.details("plots", usage=True)                     # kept a minute
+    assert len(calls) == 1
+
+
+def test_a_missing_benchmark_file_leaves_its_row_alone(tmp_path):
+    run, calls = _bench_run(tmp_path, 2, files=False)
+    d = run.details("plots", usage=True)
+    assert len(calls) == 1 and all(j["max_rss"] is None for j in d["jobs"]) and d["note"] is None
+
+
+def test_at_most_200_benchmark_files_in_one_command(tmp_path):
+    run, calls = _bench_run(tmp_path, 230, real=False, files=False)
+    d = run.details("plots", usage=True)
+    assert len(calls) == 1 and calls[0].count(".tsv") == 200 and d["more"] == 30
+    assert "benchmarks/it'\"'\"'s 229.tsv" in calls[0] and "it'\"'\"'s 29.tsv" not in calls[0]   # the latest 200
+
+
+def test_a_rule_without_benchmarks_says_what_would_give_its_use(tmp_path):
+    run, calls = _details_run(tmp_path, kind="none", log=LOCAL_RUN)
+    d = run.details("download", usage=True)
+    assert "needs SLURM" in d["note"] and "benchmark" in d["note"] and calls == []
+
+
+def test_state_and_the_queue_never_read_benchmarks(tmp_path):
+    run, calls = _bench_run(tmp_path, 3)
+    srv, url = _serve(run)
+    try:
+        for _ in range(2):
+            json.load(urllib.request.urlopen(url + "/state"))
+            run.poll_queue()
+            json.load(urllib.request.urlopen(url + "/details?rule=plots"))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert calls == []

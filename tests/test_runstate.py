@@ -545,3 +545,29 @@ def test_a_job_without_a_logged_log_is_known_but_has_no_path():
     s = RunState({"align"})
     s.apply([{"t": "start", "job": "7", "rule": "align"}], received=T0)
     assert s.log_for("7") == (True, None)
+
+
+# ---- benchmark files, for a run without SLURM -------------------------------------------------------------------
+def _benched(n):
+    ev = [{"t": "stats", "counts": {"plots": n}}]
+    for i in range(n):
+        ev += [at(i), {"t": "files", "job": str(i), "log": None, "benchmark": f"bench/{i}.tsv"},
+               {"t": "start", "job": str(i), "rule": "plots"}, at(i + 1), {"t": "done", "job": str(i), "rule": "plots"}]
+    ev += [{"t": "start", "job": "x", "rule": "plots"}, {"t": "files", "job": "x", "log": None, "benchmark": "b/x.tsv"}]
+    s = RunState({"plots"})
+    s.apply(ev, received=T0)
+    return s
+
+
+def test_benchmark_files_of_finished_jobs_newest_first_and_capped():
+    s = _benched(5)
+    assert s.bench_for("plots", 3) == ([("4", "bench/4.tsv"), ("3", "bench/3.tsv"), ("2", "bench/2.tsv")], 5)
+    assert s.bench_for("other", 3) == ([], 0)
+
+
+def test_benchmark_usage_shows_in_a_local_jobs_row():
+    s = _benched(2)
+    d = s.details("plots", {"1": {"elapsed": 58.5, "max_rss": 3 << 30, "cpu_time": 50.0}}, now=T0)
+    row = next(r for r in d["jobs"] if r["id"] == "1")
+    assert (row["elapsed"], row["max_rss"], row["cpu_time"]) == (58.5, 3 << 30, 50.0)
+    assert next(r for r in d["jobs"] if r["id"] == "0")["elapsed"] == 60.0 and d["peak"] == 3 << 30

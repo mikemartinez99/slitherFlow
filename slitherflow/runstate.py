@@ -159,6 +159,14 @@ class RunState:
             return False, None
         return True, self.ext_log.get(r["attempts"][-1]) if r["attempts"] else r.get("log")
 
+    def bench_for(self, rule, n):
+        """([(job, benchmark file)] of `rule`'s jobs finished here, the latest first, at most `n`; how many there are)."""
+        mine = [(j, r) for j, r in self.jobs.items() if r["rule"] == rule and r["done"] and r.get("benchmark")
+                and not r["attempts"]]
+        mine = [(j, r["benchmark"]) for j, r in reversed(mine)]
+        mine.sort(key=lambda x: self.jobs[x[0]]["finished"] or self.first or 0, reverse=True)
+        return mine[:n], len(mine)
+
     def _over(self, job):
         """A job is over: its own submission, else (it ran inside a group, whose members the log doesn't name)
         a group's, unless it ran here."""
@@ -384,9 +392,11 @@ class RunState:
                 elapsed = (self.last - r["started"]).total_seconds() + max(now - (self.last_received or now), 0)
             else:
                 elapsed = None
+            u = usage.get(job) or {}                    # from its benchmark file, if read
             rows.append({"id": job, "state": state, "slurm_state": None, "attempt": 1, "group": None,
-                         "rules": None, "reason": None, "elapsed": elapsed, "limit": None, "cpus": None,
-                         "mem_req": None, "max_rss": None, "cpu_time": None})
+                         "rules": None, "reason": None,
+                         "elapsed": u["elapsed"] if u.get("elapsed") is not None else elapsed, "limit": None,
+                         "cpus": None, "mem_req": None, "max_rss": u.get("max_rss"), "cpu_time": u.get("cpu_time")})
         asks = [(r["cpus"], r["mem_req"], r["limit"]) for r in rows if any((r["cpus"], r["mem_req"], r["limit"]))]
         common = max(set(asks), key=asks.count) if asks else (None, None, None)
         done = sorted(r["elapsed"] for r in rows if r["state"] == "done" and r["elapsed"] is not None)

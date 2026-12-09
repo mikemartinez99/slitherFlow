@@ -24,7 +24,7 @@ from .maps import draw, load_spec
 from .style import THEME_ROLES, THEMES
 from .runlog import LogReader
 from .runstate import RunState
-from .schedulers import FAILURES, Slurm, _why, make_scheduler
+from .schedulers import FAILURES, Slurm, _why, make_scheduler, read_benchmarks
 
 
 def station_rules(m, sources):
@@ -166,20 +166,28 @@ class LiveRun:
                 return None
             scheduler = self.scheduler
             ids = self.state.usage_ids(rule, 10 ** 9)    # the jobs that have used something, most telling first
+            bench, benched = self.state.bench_for(rule, MAX_IDS)    # without SLURM: the jobs' benchmark files
         slurm = isinstance(scheduler, Slurm)
         fetched, got, note = None, None, None
         if usage and slurm and ids:
             fetched, got, note = self._fetch_usage(rule, scheduler, ids[:MAX_IDS], now)
-        elif not slurm:
-            note = "resource use needs SLURM"
+        elif not slurm and not bench:
+            note = "resource use needs SLURM, or a benchmark: file in the rule"
+        elif usage and not slurm:
+            fetched, got, note = self._fetch_usage(rule, None, bench, now, fetch=self._read_benchmarks)
         elif rule in self._usage and now - self._usage[rule][0] < USAGE_TTL:
             fetched, got, note = self._usage[rule]
         with self.lock:
             d = self.state.details(rule, got, now, limit=rows)
-        d.update(note=note, fetched=fetched, more=max(len(ids) - MAX_IDS, 0))
+        d.update(note=note, fetched=fetched, more=max((len(ids) if slurm else benched) - MAX_IDS, 0))
         return d
 
-    def _fetch_usage(self, rule, scheduler, ids, now):
+    def _read_benchmarks(self, jobs):
+        """{job: usage} from [(job, benchmark file)], read in one command where the run is."""
+        got = read_benchmarks(self.source.run, [job_file(self.source, path) for _, path in jobs])
+        return {job: u for (job, _), u in zip(jobs, got) if u}
+
+    def _fetch_usage(self, rule, scheduler, ids, now, fetch=None):
         while True:
             with self.lock:
                 kept = self._usage.get(rule)
@@ -193,9 +201,10 @@ class LiveRun:
             now = time.time()
         try:
             try:
-                kept = (time.time(), scheduler.details(ids), None)
+                kept = (time.time(), (fetch or scheduler.details)(ids), None)
             except FAILURES as e:
-                kept = (None, None, "could not read job details: " + _why(e).replace("squeue", "sacct"))
+                kept = (None, None, "could not read job details: " +
+                        _why(e).replace("squeue", "the benchmark files" if fetch else "sacct"))
             with self.lock:
                 if kept[0] is not None:
                     self._usage[rule] = kept
@@ -418,6 +427,8 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
   <dt>Why did it fail?</dt><dd>In Details, a failed job has a Log button: it shows the last 80 lines of the
                    log the run named for that job (its SLURM log, or for a job run here its rule's log), read
                    with one <code>tail</code> on each click</dd>
+  <dt>Benchmark files</dt><dd>Without SLURM, a rule with a <code>benchmark:</code> file shows its jobs' peak
+                   memory and CPU time in Details, read from those files (the latest 200) when Details opens</dd>
   <dt>Job groups</dt><dd>Stations with the same lettered badge run together in group jobs; pointing at one lights
                    up the others. The box counts each group's cluster jobs</dd>
 """
