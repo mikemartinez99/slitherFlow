@@ -182,7 +182,9 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=8000, help="port on localhost (default: 8000, or a free one)")
     p.add_argument("--no-browser", action="store_true", help="don't open a browser; just print the address")
 
-    p = sub.add_parser("live", help="follow a Snakemake run on the map, in your browser")
+    p = sub.add_parser("live", help="follow a Snakemake run on the map, in your browser",
+                       description="Follow a Snakemake run on the map, in your browser. On the page, Filter (in the "
+                                   "run's box) follows one sample or other wildcard value through the map.")
     p.add_argument("spec", help="YAML spec")
     p.add_argument("--project", metavar="DIR",
                    help="the Snakemake project to take rule code from (default: the spec's folder)")

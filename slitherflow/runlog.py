@@ -182,7 +182,8 @@ class LogReader:
         self.block = None
         if kind == "start":
             if "jobid" in fields:
-                self.out.append({"t": "start", "job": fields["jobid"], "rule": name})
+                self.out.append({"t": "start", "job": fields["jobid"], "rule": name,
+                                 **({"wildcards": fields["wildcards"]} if "wildcards" in fields else {})})
         else:
             self.errors += 1
             self.out.append({"t": "error", "job": fields.get("jobid"),

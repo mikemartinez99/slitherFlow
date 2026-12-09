@@ -59,6 +59,7 @@ class Timeline:
             if i % self.every == 0:
                 self.checkpoints.append(pickle.dumps(s, pickle.HIGHEST_PROTOCOL))
             s.apply([events[i]], received=self.times[i])
+        self.values = s.wildcard_values()                 # the filter's suggestions: from the whole log
         self.cursor = (RunState(self.map_rules), 0)       # a state and how many events it has had
         self.lock = threading.Lock()                      # requests come on several threads; one cursor
 
@@ -74,11 +75,11 @@ class Timeline:
         self.cursor = (s, k)
         return s
 
-    def snapshot(self, at):
-        """runstate's snapshot at log time `at`; elapsed and the estimate run on the log's time, not the clock's,
-        up to the log's last timestamp."""
+    def snapshot(self, at, w=None):
+        """runstate's snapshot at log time `at` (for wildcard value `w` only, if given); elapsed and the estimate
+        run on the log's time, not the clock's, up to the log's last timestamp."""
         with self.lock:
-            return self.state(at).snapshot(now=max(0, min(at, self.end)))
+            return self.state(at).snapshot(max(0, min(at, self.end)), w)
 
     def clock(self, at):
         """The log's own time at `at`, as "Fri 4 Dec 12:03:40" (as written: no time zone to shift it by)."""
@@ -106,11 +107,14 @@ class ReplayRun:
     def details(self, rule, usage=False, now=None, rows=200):
         return None
 
-    def snapshot(self, now=None, at=None):
+    def wildcards(self):
+        return {"values": self.timeline.values}
+
+    def snapshot(self, now=None, at=None, w=None):
         at = 0.0 if at is None else at
         if not math.isfinite(at):
             raise ValueError("a time to replay must be a number")
-        snap = self.timeline.snapshot(at)
+        snap = self.timeline.snapshot(at, w)
         snap["connection"] = None
         snap["replay"] = {"at": max(0, min(at, self.timeline.end)), "end": self.timeline.end,
                           "clock": self.timeline.clock(at)}

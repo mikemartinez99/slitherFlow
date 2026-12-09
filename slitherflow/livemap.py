@@ -203,11 +203,16 @@ class LiveRun:
             with self.lock:
                 self._fetching.pop(rule).set()
 
-    def snapshot(self, now=None):
+    def snapshot(self, now=None, w=None):
         with self.lock:
-            snap = self.state.snapshot(time.time() if now is None else now)
+            snap = self.state.snapshot(time.time() if now is None else now, w)
         snap["connection"] = self.source.status
         return snap
+
+    def wildcards(self):
+        """{"values": [[value, jobs]]}: the wildcard values seen so far with the most jobs, for the filter."""
+        with self.lock:
+            return {"values": self.state.wildcard_values()}
 
     def start_queue_thread(self):
         def loop():
@@ -256,8 +261,13 @@ def make_live_handler(page, run):
                         return self.send_error(400)
                     if not math.isfinite(opts["at"]):
                         return self.send_error(400)
+                if q.get("w"):                          # follow one wildcard value
+                    opts["w"] = q["w"][0]
                 run.step(time.time())
                 self._send("application/json", json.dumps(run.snapshot(time.time(), **opts)))
+            elif url.path == "/wildcards":
+                run.step(time.time())
+                self._send("application/json", json.dumps(run.wildcards()))
             else:
                 self.send_error(404)
 
@@ -361,7 +371,7 @@ def live_page(m, project, sources, geo, theme=None):
         if html.count(was) != 1:
             raise RuntimeError(f"the --html page has changed: update LIVE_WORDING's {was[:40]!r}")
         html = html.replace(was, now)
-    extra = extra.replace("__REPLAY__", REPLAY_JS.strip("\n"))
+    extra = extra.replace("__REPLAY__", REPLAY_JS.strip("\n")).replace("__FILTER__", FILTER_JS.strip("\n"))
     top, _, rest = html.partition("</head>")         # styled before the page's own script places a linked panel
     switch = ""
     if m.canvas.auto_dark:
@@ -400,6 +410,9 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
   <dt>Replay</dt><dd>With <code>--replay</code>, the bar under the map plays the log back: play or pause, drag
                    to any time, pick a speed. Nothing shows as queued and there is no Details: the queue's past
                    isn't kept</dd>
+  <dt>Filter</dt><dd>The Filter button in the box follows one sample (or any wildcard value) through the map:
+                   each station counts only the jobs with it, as seen so far, since the run doesn't say how many
+                   there will be; a station with none is faded</dd>
   <dt>Job groups</dt><dd>Stations with the same lettered badge run together in group jobs; pointing at one lights
                    up the others. The box counts each group's cluster jobs</dd>
 """
@@ -966,8 +979,10 @@ __LABELS__
   const counts = snap => {
     const started = !!(snap && snap.total), on = document.querySelector(".sf-hot.on");
     for (const [pid, rule] of Object.entries(panelRule)) {
-      const html = `<div class="name">${esc(rule)}</div>` + sfCounts(snap && snap.rules[rule], started) +
-        groupLine(rule, snap);
+      const f = snap && snap.filter, c = snap && snap.rules[rule];      // a filter: only the jobs with its value
+      const html = `<div class="name">${esc(rule)}</div>` + (f ? `<div class="grp">Jobs for <b>${esc(f.value)}</b>, ${
+        c && c.total ? "seen so far" : "none seen so far"}</div>` : "") + (f && !(c && c.total) ? "" :
+        sfCounts(c, started)) + groupLine(rule, snap);
       const hidden = document.getElementById(pid);
       if (hidden) { const s = strip(hidden); if (s.innerHTML !== html) s.innerHTML = html; }
       if (on && on.dataset.panel === pid) {
@@ -1149,6 +1164,7 @@ __LABELS__
   };
   const poll = async () => { for (const f of ticks) f(); await ask(); setTimeout(poll, 500); };
 __REPLAY__
+__FILTER__
   poll();
 })();
 </script>
@@ -1221,5 +1237,61 @@ REPLAY_JS = """
     if (!snap.replay) return;
     if (!replayShow) replayShow = replayBar(snap.replay.end);
     replayShow(snap.replay);
+  });
+"""
+
+# Follow one wildcard value (a sample) through the map: a Filter tool in the run's box, a value with suggestions,
+# and /state asked with `w`. Part of LIVE_JS (uses its tool, box, Q, drawn, ask, forget, esc).
+FILTER_JS = """
+  const FILTER_CSS = `
+    #sf-run .filter { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--edge); font-size: 12px; }
+    #sf-run .filter[hidden] { display: none; }
+    #sf-run .filter .pick { display: flex; gap: 6px; }
+    #sf-run .filter input { flex: 1; min-width: 0; font: 12px system-ui, sans-serif; padding: 2px 6px;
+      border: 1px solid var(--edge); border-radius: 6px; background: var(--bg); color: var(--ink); }
+    #sf-run .filter button { font: 12px system-ui, sans-serif; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+      border: 1px solid var(--edge); background: var(--bg); color: var(--ink); }
+    #sf-run .filter p { margin: 4px 0 0; color: var(--muted); }
+    #sf-run .filter b { color: var(--ink); }`;
+  document.head.append(Object.assign(document.createElement("style"), {textContent: FILTER_CSS}));
+  const fRow = document.createElement("div");
+  fRow.className = "filter"; fRow.hidden = true;
+  fRow.innerHTML = `<div class="pick"><input list="sf-wild" placeholder="A sample, or another wildcard's value"
+    aria-label="Follow the jobs with this wildcard value" spellcheck="false"><button type="button">Clear</button></div>
+    <datalist id="sf-wild"></datalist><p></p>`;
+  box.querySelector(".tools").before(fRow);
+  fRow.addEventListener("keydown", e => e.stopPropagation());      // typing a value doesn't zoom or pan the map
+  const fInput = fRow.querySelector("input"), fList = fRow.querySelector("datalist"), fNote = fRow.querySelector("p");
+  const suggest = async () => {                     // the most common values, with how many jobs have each
+    try {
+      const r = await fetch("wildcards", {cache: "no-store"});
+      if (r.ok) fList.innerHTML = (await r.json()).values.map(([v, n]) =>
+        `<option value="${esc(v)}">${n} job${n === 1 ? "" : "s"}</option>`).join("");
+    } catch (e) {}
+  };
+  const follow = value => {
+    Q.w = value || null;
+    fButton.classList.toggle("on", !!Q.w);
+    fNote.textContent = Q.w ? "Looking…" : "";
+    forget();                                       // the counts change all at once: no tokens for that
+    ask();
+  };
+  const fButton = tool("sf-filter", "Filter", "Follow one sample (or other wildcard value) through the map", () => {
+    fRow.hidden = !fRow.hidden;
+    if (!fRow.hidden) { suggest(); fInput.focus(); }
+  });
+  fInput.addEventListener("focus", suggest);
+  fInput.addEventListener("change", () => follow(fInput.value.trim()));
+  fInput.addEventListener("keydown", e => { if (e.key === "Escape") { fInput.value = ""; follow(""); } });
+  fRow.querySelector("button").addEventListener("click", () => { fInput.value = ""; follow(""); });
+  drawn.push(snap => {
+    const f = snap.filter;
+    if (!f || f.value !== Q.w) return;              // an answer to an earlier question
+    const bits = [`${f.done} of ${f.jobs} job${f.jobs === 1 ? "" : "s"} seen so far done`];
+    if (f.running) bits.push(`${f.running} running`);
+    if (f.queued) bits.push(`${f.queued} queued`);
+    if (f.failed) bits.push(`${f.failed} failed`);
+    fNote.innerHTML = f.jobs ? `Following <b>${esc(f.value)}</b>: ${bits.join(" · ")}` :
+      `No jobs with <b>${esc(f.value)}</b> seen so far`;
   });
 """

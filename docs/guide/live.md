@@ -66,6 +66,14 @@ What is shown at once costs nothing extra: it comes from the log and from the `s
 
 A group job runs several rules as one SLURM job, so its figures are the whole group's: it appears under each of its rules, labelled with its group. Without SLURM, Details shows the times from the log only.
 
+## Follow one sample
+
+**Filter**, at the foot of the box, follows one sample (or any other wildcard value) through the map. Type a value, or pick one of the suggestions (the 200 values with the most jobs, with their counts), and press Enter. Each station then counts only the jobs with that value, a station with none is faded, and the box sums them up; **Clear** (or Esc in the value) goes back to the whole run. It works in a replay too.
+
+The values come from the log. A `rule` block's `wildcards:` line gives each job's values (`sample=A, chrom=1`), and a value matches only as a whole: `A` matches `sample=A`, not `sample=A_1`. A SLURM run whose log has no rule blocks names each job's log folder after its wildcard values, joined by `_` (`slurm_logs/rule_align/A_1/…`), without their names; there `A_1`, `A` and `1` all match. Jobs that run inside a group job have no line of their own in such a log, so the filter can't see them.
+
+Snakemake's Job stats table doesn't count jobs by wildcard, so a station's counts are the jobs seen so far with that value, not how many there will be: a panel says so, and its total reads "at least" until the run ends. With `squeue`, running and queued are its word for each job it lists; otherwise a job is running from its rule block.
+
 ## Replay a run
 
 ```shell
