@@ -117,11 +117,12 @@ class RunState:
         self.watching = None            # when the log was first read: the submissions in that read are history
         self.sub_at, self.start_at, self.done_at = {}, {}, {}    # scheduler job id -> wall time
         self.waits = {}                 # scheduler job id -> seconds queued
+        self.late = 60                  # a job that started this long before its submission was read is history
         self.queued_why = []            # [[reason, jobs]] of the jobs queued now, most first
         self.time_by_rule = {}          # rule -> {wait, run, n}: typical wait and run, from the latest poll
 
     def apply(self, events, received):
-        if events and self.watching is None:
+        if events and self.watching is None:       # (a LiveRun following a log over ssh decides this itself)
             self.watching = received
         for e in events:
             getattr(self, "_" + e["t"], lambda e, received: None)(e, received)
@@ -162,7 +163,7 @@ class RunState:
                 continue
             self.start_at[job] = start = now - (j.get("elapsed") or 0)
             sub = self.sub_at.get(job)
-            if sub is not None and sub > self.watching and start > sub - 60:
+            if sub is not None and sub > self.watching and start > sub - self.late:
                 self.waits[job] = max(0, start - sub)
         by_rule = {}
         groups = self.group_rules()

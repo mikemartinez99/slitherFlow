@@ -344,3 +344,45 @@ def test_a_file_named_in_the_log_is_found_from_the_runs_folder_and_quoted(log, n
     from slitherflow.follow import job_file
     assert job_file(_At(log), name) == want
     assert job_file(_At(Path(log)) if not log.startswith("~") else _At(log), name) == want
+
+
+def _remote_run(log, events):
+    from slitherflow.livemap import LiveRun
+    from slitherflow.runstate import RunState
+    run = LiveRun(log, RunState({"r"}), "none", {"r"})
+    run.state.apply(events, received=0)
+    return run
+
+
+def test_a_jobs_log_and_benchmark_are_read_over_ssh(fake_ssh, remote_project, opened):
+    from datetime import datetime
+    proj, _ = remote_project                             # "proj dir": a space to quote
+    (proj / "logs").mkdir()
+    (proj / "logs" / "it's a.log").write_text("boom <here>\n")
+    (proj / "b").mkdir()
+    (proj / "b" / "x 1.tsv").write_text("s\tmax_rss\tcpu_time\n4.5\t10\t2\n")
+    log = RemoteLog(f"ssh://cluster{proj}")
+    opened(log)
+    run = _remote_run(log, [{"t": "time", "at": datetime(2026, 12, 4, 12)},
+                            {"t": "files", "job": "1", "log": "logs/it's a.log", "benchmark": "b/x 1.tsv"},
+                            {"t": "start", "job": "1", "rule": "r"}, {"t": "done", "job": "1", "rule": "r"},
+                            {"t": "files", "job": "2", "log": "logs/gone.log", "benchmark": None},
+                            {"t": "start", "job": "2", "rule": "r"}])
+    assert run.joblog("1") == {"path": "logs/it's a.log", "text": "boom <here>\n", "note": None}
+    assert "not there" in run.joblog("2")["note"]                     # the remote exit status comes back
+    d = run.details("r", usage=True)
+    assert next(j for j in d["jobs"] if j["id"] == "1")["max_rss"] == 10 << 20
+
+
+def test_a_jobs_log_under_the_remote_home_keeps_its_tilde(fake_ssh, tmp_path, opened):
+    logs = tmp_path / "home" / "proj dir" / ".snakemake" / "log"
+    logs.mkdir(parents=True)
+    (logs / "r.snakemake.log").write_text("hi\n")
+    (tmp_path / "home" / "proj dir" / "a.log").write_text("from home\n")
+    log = RemoteLog("ssh://h/~/proj%20dir/.snakemake/log/r.snakemake.log")
+    opened(log)
+    run = _remote_run(log, [{"t": "files", "job": "1", "log": "a.log", "benchmark": None},
+                            {"t": "start", "job": "1", "rule": "r"}])
+    assert run.joblog("1")["text"] == "from home\n"
+    sent = shlex.split(fake_ssh.read_text().splitlines()[-1])[-1]       # the command sh -c was given
+    assert "tail -n 80 ~/'proj dir/a.log'" in sent

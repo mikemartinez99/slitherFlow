@@ -133,6 +133,12 @@ class LiveRun:
         self.thread = None
         self._usage, self._fetching = {}, {}             # rule -> (time, usage, note); rule -> Event while fetching
         self._tuning, self._tuning_busy = None, None     # the latest tuning report; an Event while one is made
+        # Queue waits are timed only for jobs submitted after the log was caught up on: a file here is read whole at
+        # once; one over ssh comes in pieces, so it is caught up at the first read that comes back empty
+        self.state.late = max(60, 2 * self.queue_interval)
+        self._had_data = False
+        if not isinstance(source, LocalLog):
+            self.state.watching = math.inf
         self._make_scheduler(None)
 
     def _make_scheduler(self, run_id):
@@ -149,6 +155,9 @@ class LiveRun:
             self.state.apply(events, now)
             if self.state.watching is None and isinstance(self.source, LocalLog):    # read whole: what comes next is new
                 self.state.watching = now
+            elif self.state.watching == math.inf and not data and self._had_data:
+                self.state.watching = now
+            self._had_data |= bool(data)
             if self.state.slurm_run_id != had:
                 self._make_scheduler(self.state.slurm_run_id)
 
@@ -261,8 +270,11 @@ class LiveRun:
                 return dict(out, kept=False, note="could not read job details: " + _why(e).replace("squeue", "sacct"))
             jobs = {rule: [got[ext] for ext in ids if ext in got] for rule, ids in sample.items()}
         else:
-            files = [(job, path) for xs in sample.values() for job, _, path in xs if path][:TUNING_BENCH]
+            files = [(job, path) for xs in sample.values() for job, _, path in xs if path]
             got, out["note"] = {}, "Without SLURM, times are from the log; memory needs SLURM, or benchmark: files"
+            if len(files) > TUNING_BENCH:
+                out["note"] += f" (read for the first {TUNING_BENCH} of {len(files)} jobs that have one)"
+                files = files[:TUNING_BENCH]
             try:
                 got = self._read_benchmarks(files) if files else {}
             except FAILURES as e:
@@ -494,8 +506,8 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
                    memory and CPU time in Details, read from those files (the latest 200) when Details opens</dd>
   <dt>Where the time goes</dt><dd>On SLURM the box sums up why jobs are queued (squeue's reasons), and Details
                    says how long a rule's jobs waited before starting. <b>Time</b> colours each station by the
-                   share of a typical job's time spent queued, blue (mostly running) to magenta (mostly
-                   waiting); plain: not timed yet. Waits are timed only for jobs submitted while slitherflow
+                   share of a typical job's time spent queued, in five steps of blue from near the map's
+                   background (mostly running) to far from it (mostly waiting); plain: not timed yet. Waits are timed only for jobs submitted while slitherflow
                    watches, to within one queue check</dd>
   <dt>Tuning</dt><dd>The Tuning button lists, for each rule with finished jobs, what they asked for and used,
                    and suggests a memory request (3&times; the peak) and time limit (2&times; the longest). It
@@ -610,7 +622,7 @@ LIVE_CSS = """
   @media (prefers-color-scheme: dark) { :root:not(.light) #sf-tuning small.over { color: #f59e0b; } }
   #sf-tuning pre { margin: 4px 0 0; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 6px; font-size: 12px; }
   #sf-run .legend .scale { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
-  #sf-run .legend .scale i { flex: 1; height: 8px; border-radius: 4px; }
+  #sf-run .legend .scale i { flex: 1; height: 10px; border-radius: 2px; }
   #sf-run .notes p.warn { color: #b45309; }
   #sf-run .notes p.end { color: #16a34a; font-weight: 600; }
   #sf-run.failed .notes p.end { color: #dc2626; }
@@ -801,14 +813,12 @@ const sfWhy = (n, why) => !n || !why || !why.length ? "" : `${n} queued: ` + why
 const sfWait = s => s < 60 ? "under 1 min" : sfMins(s);
 // the share of a typical job's life spent waiting, from a rule's {wait, run}: null without both
 const sfShare = t => t && t.wait != null && t.run != null && t.wait + t.run > 0 ? t.wait / (t.wait + t.run) : null;
-// a sequential scale, calm (mostly running) to hot (mostly waiting): blue, violet, magenta. Mid-tones, so they read on
-// a light and a dark map, and apart from the green, amber and red that mean done, running and failed
-const SF_HEAT = [[2, 132, 199], [124, 58, 237], [219, 39, 119]];
-const sfHeat = share => {
-  const x = Math.max(0, Math.min(1, share)) * (SF_HEAT.length - 1), i = Math.min(Math.floor(x), SF_HEAT.length - 2);
-  const [a, b] = [SF_HEAT[i], SF_HEAT[i + 1]], f = x - i;
-  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(", ")})`;
-};
+// an ordered scale in five steps of one hue (blue, clear of the green, amber and red that mean done, running and
+// failed): from mostly running, near the map's background, to mostly waiting, far from it. Each theme has its own
+// steps, checked for even lightness steps and contrast against its background
+const SF_HEAT = {light: ["#86b6ef", "#5598e7", "#2a78d6", "#1c5cab", "#104281"],
+                 dark: ["#184f95", "#256abf", "#3987e5", "#6da7ec", "#9ec5f4"]};
+const sfHeat = (share, dark) => SF_HEAT[dark ? "dark" : "light"][Math.min(4, Math.floor(Math.max(0, share) * 5))];
 // The tuning report (the /tuning answer) as a table, and as a Snakemake profile's set-resources block
 const sfTuning = t => {
   const rows = t.rows || [], cell = v => `<td>${v}</td>`;
@@ -1350,18 +1360,19 @@ __LABELS__
   legend.className = "legend";
   box.querySelector(".tools").before(legend);
   const heat = snap => {
+    const rgb = (back ? getComputedStyle(back).fill : "").match(/\d+/g), dark = !!rgb && rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11 < 128;
     let timed = 0;
     for (const [rule, s] of Object.entries(S)) {
       const share = timeOn ? sfShare(snap && snap.time && snap.time[rule]) : null;
       if (share != null) timed++;
       for (const m of s.marks) {
-        m.fill.style.fill = !timeOn ? "" : share == null ? "none" : sfHeat(share);
+        m.fill.style.fill = !timeOn ? "" : share == null ? "none" : sfHeat(share, dark);
         m.fill.style.opacity = timeOn && share != null ? "0.95" : "";
       }
     }
     legend.innerHTML = !timeOn ? "" : `<div>Share of a typical job's time spent queued</div><div class="scale">` +
-      `<span>running</span><i style="background: linear-gradient(to right, ${sfHeat(0)}, ${sfHeat(0.5)}, ${sfHeat(1)})">` +
-      `</i><span>waiting</span></div><div class="muted">${timed ? "Plain stations: no waits timed" :
+      `<span>running</span>${[0, 0.2, 0.4, 0.6, 0.8].map(x => `<i style="background: ${sfHeat(x, dark)}" title="${
+      100 * x}–${100 * x + 20}%"></i>`).join("")}<span>waiting</span></div><div class="muted">${timed ? "Plain stations: no waits timed" :
       "No waits timed yet: SLURM only, for jobs submitted while this page's server is watching"}</div>`;
   };
   tool("sf-time", "Time", "Colour the stations by how much of a typical job's time is spent waiting in the queue",

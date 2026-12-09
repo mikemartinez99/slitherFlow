@@ -880,9 +880,10 @@ def test_details_say_how_long_the_jobs_waited(tmp_path):
 def test_the_time_scale_runs_from_calm_to_hot(tmp_path):
     out = json.loads(_node(tmp_path, "process.stdout.write(JSON.stringify([sfShare({wait: 0, run: 100}), "
                                      "sfShare({wait: 300, run: 100}), sfShare({wait: 5, run: null}), sfShare(undefined), "
-                                     "sfHeat(0), sfHeat(0.5), sfHeat(1), sfHeat(2)]));"))
+                                     "[0, 0.19, 0.5, 0.99, 1, 2].map(x => sfHeat(x, false)), sfHeat(0, true), sfHeat(1, true)]));"))
     assert out[:4] == [0, 0.75, None, None]
-    assert out[4] == "rgb(2, 132, 199)" and out[6] == out[7] == "rgb(219, 39, 119)" and out[5] not in out[4:7:2]
+    assert out[4] == ["#86b6ef", "#86b6ef", "#2a78d6", "#104281", "#104281", "#104281"]     # light: deeper is hotter
+    assert out[5:] == ["#184f95", "#9ec5f4"]                                                 # dark: brighter is hotter
 
 
 def test_a_local_log_empty_at_first_has_its_waits_timed_from_the_start(tmp_path):
@@ -1016,6 +1017,7 @@ def test_tuning_reads_at_most_400_benchmark_files_in_one_command(tmp_path):
     run.step(time.time())
     t = run.tuning()
     assert len(calls) == 1 and calls[0].count(".tsv") == 400 and len(calls[0]) < 64 * 1024
+    assert "first 400 of 600" in t["note"]
     assert len(t["rows"]) == 20 and all(r["longest"] is not None for r in t["rows"])
 
 
@@ -1051,3 +1053,63 @@ def test_the_tuning_table(tmp_path):
     assert "the 30 latest finished jobs" in html and "3× the peak" in html and "2× the longest" in html
     empty = _node_esc(tmp_path, "process.stdout.write(sfTuning({rows: [], note: 'Without SLURM <x>', per_rule: 30}));")
     assert "No finished jobs yet" in empty and "Without SLURM &lt;x&gt;" in empty
+
+
+class _Chunks:
+    """A log source like the ssh one: a long log arrives over several reads."""
+    status = None
+
+    def __init__(self, chunks, run):
+        self.path, self.chunks, self.run = "/runs/p/.snakemake/log/x.snakemake.log", list(chunks), run
+
+    def read(self):
+        return self.chunks.pop(0).encode() if self.chunks else b""
+
+
+def test_a_log_caught_up_over_several_reads_is_history_until_a_read_comes_back_empty():
+    head, _, subs = DETAILS_LOG.partition("Job 1 has")
+    one, two = ("Job 1 has" + subs).splitlines(keepends=True)
+    answers = iter(["600|PENDING|1|4G|1:00:00|0:00|Priority|rule_align\n",
+                    "600|RUNNING|1|4G|1:00:00|0:01|None|rule_align\n601|PENDING|1|4G|1:00:00|0:00|None|rule_align\n",
+                    "600|RUNNING|1|4G|1:00:00|0:20|None|rule_align\n601|RUNNING|1|4G|1:00:00|0:01|None|rule_align\n"])
+    src = _Chunks([head, one, "", two], lambda cmd: next(answers, ""))
+    run = LiveRun(src, RunState({"align"}), "slurm", {"align"}, queue_interval=15)
+    run.step()                                           # the start of the history...
+    run.poll_queue()                                     # ...more of it (job 600, already queued)
+    run.poll_queue()                                     # an empty read: caught up; then job 601 is new
+    run.poll_queue()
+    assert "600" not in run.state.waits and "601" in run.state.waits
+
+
+def test_the_guard_against_old_jobs_grows_with_the_queue_interval(tmp_path):
+    run = LiveRun(LocalLog(tmp_path / "x.log"), RunState(set()), "none", set(), queue_interval=120)
+    assert run.state.late == 240
+    assert LiveRun(LocalLog(tmp_path / "x.log"), RunState(set()), "none", set()).state.late == 60
+
+
+def test_a_hanging_benchmark_read_does_not_hold_up_state(tmp_path):
+    started, release = threading.Event(), threading.Event()
+    run, _ = _bench_run(tmp_path, 3, real=False)
+
+    def hang(cmd):
+        started.set()
+        release.wait(10)
+        return ""
+    run.source.run = hang
+    srv, url = _serve(run)
+    ts = [threading.Thread(target=lambda: run.details("plots", usage=True), daemon=True),
+          threading.Thread(target=run.tuning, daemon=True)]
+    try:
+        for t in ts:
+            t.start()
+        assert started.wait(5)
+        t0 = time.time()
+        json.load(urllib.request.urlopen(url + "/state"))
+        json.load(urllib.request.urlopen(url + "/details?rule=plots"))
+        assert time.time() - t0 < 1
+    finally:
+        release.set()
+        for t in ts:
+            t.join(5)
+        srv.shutdown()
+        srv.server_close()
