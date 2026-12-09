@@ -18,7 +18,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from .follow import TIMEOUT, job_file, open_log
+from .follow import TIMEOUT, LocalLog, job_file, open_log
 from .interactive import match_rules, rule_sources
 from .maps import draw, load_spec
 from .style import THEME_ROLES, THEMES
@@ -144,17 +144,20 @@ class LiveRun:
             events = self.reader.feed(data) if data else []
             had = self.state.slurm_run_id
             self.state.apply(events, now)
+            if self.state.watching is None and isinstance(self.source, LocalLog):    # read whole: what comes next is new
+                self.state.watching = now
             if self.state.slurm_run_id != had:
                 self._make_scheduler(self.state.slurm_run_id)
 
     def poll_queue(self):
+        self.step()                                      # the latest submissions, even with no page open
         with self.lock:                                  # every rule the run has so far, not only the map's
             scheduler, known = self.scheduler, set(self.state.totals)
             groups, asked = self.state.group_rules(), self.state.known_jobs()
         counts, note, totals, jobs = scheduler.poll(known, groups)     # may be slow: no lock held
         with self.lock:
             if scheduler is self.scheduler:              # not replaced meanwhile
-                self.state.set_queue(counts, note, totals, jobs, asked)
+                self.state.set_queue(counts, note, totals, jobs, asked, now=time.time())
 
     def details(self, rule, usage=False, now=None, rows=200):
         """A station's Details, or None for a rule neither on the map nor in the run. With `usage`, sacct/sstat
@@ -429,6 +432,11 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
                    with one <code>tail</code> on each click</dd>
   <dt>Benchmark files</dt><dd>Without SLURM, a rule with a <code>benchmark:</code> file shows its jobs' peak
                    memory and CPU time in Details, read from those files (the latest 200) when Details opens</dd>
+  <dt>Where the time goes</dt><dd>On SLURM the box sums up why jobs are queued (squeue's reasons), and Details
+                   says how long a rule's jobs waited before starting. <b>Time</b> colours each station by the
+                   share of a typical job's time spent queued, blue (mostly running) to magenta (mostly
+                   waiting); plain: not timed yet. Waits are timed only for jobs submitted while slitherflow
+                   watches, to within one queue check</dd>
   <dt>Job groups</dt><dd>Stations with the same lettered badge run together in group jobs; pointing at one lights
                    up the others. The box counts each group's cluster jobs</dd>
 """
@@ -516,6 +524,9 @@ LIVE_CSS = """
                           border: 1px solid var(--edge); background: var(--bg); color: var(--ink); }
   #sf-run .tools button.on { border-color: #f59e0b; }
   #sf-run .notes p { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+  #sf-run .legend:not(:empty) { margin-top: 8px; font-size: 12px; }
+  #sf-run .legend .scale { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  #sf-run .legend .scale i { flex: 1; height: 8px; border-radius: 4px; }
   #sf-run .notes p.warn { color: #b45309; }
   #sf-run .notes p.end { color: #16a34a; font-weight: 600; }
   #sf-run.failed .notes p.end { color: #dc2626; }
@@ -632,6 +643,9 @@ const sfDetails = (d, all, log) => {
   if (Object.keys(why).length) {
     line("Waiting", Object.entries(why).map(([r, n]) => `${n} · ${esc(r)}`).join(", "));
   }
+  const wt = d.waited;                             // in the queue, before starting: for jobs timed while watching
+  if (wt) line("Waited", `typical ${sfWait(wt.typical)} · longest ${sfDur(wt.longest)} <small>(${wt.n} job${
+    wt.n === 1 ? "" : "s"} timed)</small>`);
   if (d.typical != null || d.peak != null)
     line("Finished", [d.typical != null ? `typical ${sfMins(d.typical)}` : null,
                       d.longest != null ? `longest ${sfDur(d.longest)}` : null,
@@ -692,6 +706,27 @@ const sfPick = (labels, f) => {
   return out;
 };
 """
+
+# Where the time goes, and the tuning report: helpers kept apart from LIVE_JS for the tests, carried in with
+# DETAILS_JS (so the page and the tests that run DETAILS_JS have them) without another placeholder.
+TOOLS_JS = """
+// the box's line on the queue: "42 queued: 30 Priority, 12 Resources", the four commonest reasons
+const sfWhy = (n, why) => !n || !why || !why.length ? "" : `${n} queued: ` + why.slice(0, 3 + (why.length === 4))
+  .map(([r, k]) => `${k} ${r}`).concat(why.length > 4 ? [`${why.slice(3).reduce((a, [, k]) => a + k, 0)} other`] : [])
+  .join(", ");
+const sfWait = s => s < 60 ? "under 1 min" : sfMins(s);
+// the share of a typical job's life spent waiting, from a rule's {wait, run}: null without both
+const sfShare = t => t && t.wait != null && t.run != null && t.wait + t.run > 0 ? t.wait / (t.wait + t.run) : null;
+// a sequential scale, calm (mostly running) to hot (mostly waiting): blue, violet, magenta. Mid-tones, so they read on
+// a light and a dark map, and apart from the green, amber and red that mean done, running and failed
+const SF_HEAT = [[2, 132, 199], [124, 58, 237], [219, 39, 119]];
+const sfHeat = share => {
+  const x = Math.max(0, Math.min(1, share)) * (SF_HEAT.length - 1), i = Math.min(Math.floor(x), SF_HEAT.length - 2);
+  const [a, b] = [SF_HEAT[i], SF_HEAT[i + 1]], f = x - i;
+  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(", ")})`;
+};
+"""
+DETAILS_JS += TOOLS_JS
 
 LIVE_JS = """
 <script>
@@ -950,6 +985,7 @@ __LABELS__
       if (snap.off_map) notes.push(["", `${snap.off_map} job${snap.off_map === 1 ? "" : "s"} from rules not on the map`]);
       if (snap.grown && !snap.ended) notes.push(["", `${snap.grown} job${snap.grown === 1 ? "" : "s"} added since the run began (checkpoints): a station's total may still grow`]);
       if (snap.queue_note) notes.push(["", snap.queue_note]);
+      if (snap.from_scheduler && sfWhy(snap.queued, snap.queued_why)) notes.push(["", sfWhy(snap.queued, snap.queued_why)]);
       if (snap.connection) notes.push(["warn", "⚠ " + snap.connection]);
       const ends = {finished: "The run finished", failed: "The run failed", stopped: "The run was stopped"};
       if (snap.ended) notes.push(["end", ends[snap.ended] || "The run ended"]);
@@ -987,6 +1023,7 @@ __LABELS__
         for (const [line, a, b] of S[rule].hops) token(line, a, b, k * 400 / more);
     }
     prev = snap;
+    if (timeOn) heat(snap);
     place();
     relabel();
     drawGroups(snap);
@@ -1191,6 +1228,29 @@ __LABELS__
     status(last, lost);
     setTimeout(poll, 500);
   };
+  // Time: each station's fill shows the share of a typical job's life spent waiting in the queue, from the
+  // snapshot's per-rule typical wait and run (no extra request); stations without them are left plain
+  let timeOn = false;
+  const legend = document.createElement("div");
+  legend.className = "legend";
+  box.querySelector(".tools").before(legend);
+  const heat = snap => {
+    let timed = 0;
+    for (const [rule, s] of Object.entries(S)) {
+      const share = timeOn ? sfShare(snap && snap.time && snap.time[rule]) : null;
+      if (share != null) timed++;
+      for (const m of s.marks) {
+        m.fill.style.fill = !timeOn ? "" : share == null ? "none" : sfHeat(share);
+        m.fill.style.opacity = timeOn && share != null ? "0.95" : "";
+      }
+    }
+    legend.innerHTML = !timeOn ? "" : `<div>Share of a typical job's time spent queued</div><div class="scale">` +
+      `<span>running</span><i style="background: linear-gradient(to right, ${sfHeat(0)}, ${sfHeat(0.5)}, ${sfHeat(1)})">` +
+      `</i><span>waiting</span></div><div class="muted">${timed ? "Plain stations: no waits timed" :
+      "No waits timed yet: SLURM only, for jobs submitted while this page's server is watching"}</div>`;
+  };
+  tool("sf-time", "Time", "Colour the stations by how much of a typical job's time is spent waiting in the queue",
+       b => { timeOn = !timeOn; b.classList.toggle("on", timeOn); heat(last); });
   poll();
 })();
 </script>

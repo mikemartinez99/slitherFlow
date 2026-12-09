@@ -839,3 +839,57 @@ def test_state_and_the_queue_never_read_benchmarks(tmp_path):
         srv.shutdown()
         srv.server_close()
     assert calls == []
+
+
+# ---- where the time goes ---------------------------------------------------------------------------------------
+def test_the_queue_thread_reads_the_log_and_times_the_waits(tmp_path):
+    answers = iter(["", "600|PENDING|1|4G|1:00:00|0:00|Priority|rule_align\n",
+                    "600|RUNNING|1|4G|1:00:00|0:00|None|rule_align\n"])
+    p = tmp_path / "run.log"
+    p.write_text(DETAILS_LOG.split("Job 1 has")[0])
+    source, calls = LocalLog(p), []
+    source.run = lambda cmd: calls.append(cmd) or next(answers, "")
+    run = LiveRun(source, RunState({"align"}), "slurm", {"align"})
+    run.step(time.time())
+    run.poll_queue()                                     # watching from here
+    with open(p, "a") as f:
+        f.write(DETAILS_LOG.split("\n\n", 1)[1].split("\n")[0] + "\n")      # job 1 (600) is submitted
+    run.poll_queue()                                     # no /state asked meanwhile: the poll reads the log itself
+    assert run.snapshot()["queued_why"] == [["Priority", 1]]
+    run.poll_queue()
+    assert "600" in run.state.waits and run.state.waits["600"] < 5
+    assert all(c.startswith("squeue") for c in calls)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_boxs_line_sums_the_queues_reasons(tmp_path):
+    js = ("process.stdout.write([sfWhy(42, [['Priority', 30], ['Resources', 12]]), sfWhy(0, []), "
+          "sfWhy(9, [['a', 4], ['b', 2], ['c', 1], ['d', 1], ['e', 1]])].join('|'));")
+    assert _node(tmp_path, js) == "42 queued: 30 Priority, 12 Resources||9 queued: 4 a, 2 b, 1 c, 2 other"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_details_say_how_long_the_jobs_waited(tmp_path):
+    d = dict(CANNED, waited={"typical": 20, "longest": 5400, "n": 12})
+    html = _node(tmp_path, f"process.stdout.write(sfDetails({json.dumps(d)}, false));")
+    assert "<th>Waited</th><td>typical under 1 min · longest 1:30:00 <small>(12 jobs timed)</small>" in html
+    assert "Waited" not in _node(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false));")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_time_scale_runs_from_calm_to_hot(tmp_path):
+    out = json.loads(_node(tmp_path, "process.stdout.write(JSON.stringify([sfShare({wait: 0, run: 100}), "
+                                     "sfShare({wait: 300, run: 100}), sfShare({wait: 5, run: null}), sfShare(undefined), "
+                                     "sfHeat(0), sfHeat(0.5), sfHeat(1), sfHeat(2)]));"))
+    assert out[:4] == [0, 0.75, None, None]
+    assert out[4] == "rgb(2, 132, 199)" and out[6] == out[7] == "rgb(219, 39, 119)" and out[5] not in out[4:7:2]
+
+
+def test_a_local_log_empty_at_first_has_its_waits_timed_from_the_start(tmp_path):
+    p = tmp_path / "run.log"
+    p.write_text("")
+    run = LiveRun(LocalLog(p), RunState({"align"}), "slurm", {"align"})
+    run.step(1000.0)
+    p.write_text(DETAILS_LOG)
+    run.step(1010.0)
+    assert run.state.watching == 1000.0 and run.state.sub_at["600"] == 1010.0

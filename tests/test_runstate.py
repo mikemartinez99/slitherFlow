@@ -571,3 +571,87 @@ def test_benchmark_usage_shows_in_a_local_jobs_row():
     row = next(r for r in d["jobs"] if r["id"] == "1")
     assert (row["elapsed"], row["max_rss"], row["cpu_time"]) == (58.5, 3 << 30, 50.0)
     assert next(r for r in d["jobs"] if r["id"] == "0")["elapsed"] == 60.0 and d["peak"] == 3 << 30
+
+
+# ---- where the time goes: waiting in the queue ------------------------------------------------------------------
+def q(state, reason=None, elapsed=0, group=None, rules=()):
+    return {"state": state, "group": group, "rules": list(rules), "partial": False, "reason": reason,
+            "slurm_state": "PENDING" if state == "queued" else "RUNNING", "cpus": 1, "mem": None, "limit": 3600,
+            "elapsed": elapsed}
+
+
+def _queued_state():
+    s = RunState({"align", "plots"})
+    s.apply([{"t": "stats", "counts": {"align": 3, "plots": 1}}], received=T0)
+    s.set_queue({}, None, {"queued": 0, "running": 0}, {}, (), now=T0)                 # watching from T0
+    return s
+
+
+def test_pending_reasons_are_summed_over_the_jobs_in_the_queue_now():
+    s = _queued_state()
+    jobs = {"1": q("queued", "Priority"), "2": q("queued", "Resources"), "3": q("queued", "Priority"),
+            "4": q("running"), "5": q("queued")}
+    s.set_queue({}, None, {"queued": 4, "running": 1}, jobs, (), now=T0 + 20)
+    snap = s.snapshot(now=T0 + 20)
+    assert snap["queued_why"] == [["Priority", 2], ["Resources", 1], ["no reason given", 1]]
+    assert sum(n for _, n in snap["queued_why"]) == snap["queued"]
+    s.set_queue({}, None, {"queued": 0, "running": 1}, {"4": q("running")}, (), now=T0 + 40)    # gone: not counted
+    assert s.snapshot(now=T0 + 40)["queued_why"] == []
+    s.set_queue(None, "could not read the SLURM queue")
+    assert s.snapshot(now=T0 + 60)["queued_why"] == []
+
+
+def test_a_jobs_wait_runs_from_its_submission_to_when_squeue_saw_it_start():
+    s = _queued_state()
+    s.apply([sub("1", "900", "align")], received=T0 + 10)
+    s.set_queue({}, None, None, {"900": q("queued", "Priority")}, (), now=T0 + 30)
+    s.set_queue({}, None, None, {"900": q("running", elapsed=20)}, (), now=T0 + 60)    # started at T0 + 40
+    assert s.waits["900"] == 30
+    s.set_queue({}, None, None, {"900": q("running", elapsed=50)}, (), now=T0 + 90)    # the first sighting counts
+    assert s.waits["900"] == 30
+
+
+def test_a_job_never_seen_queued_waited_less_than_an_interval():
+    s = _queued_state()
+    s.apply([sub("1", "901", "align")], received=T0 + 10)
+    s.set_queue({}, None, None, {"901": q("running", elapsed=15)}, (), now=T0 + 30)
+    assert s.waits["901"] == 5
+
+
+def test_jobs_from_before_slitherflow_was_watching_have_no_wait():
+    s = RunState({"align"})
+    s.apply([{"t": "stats", "counts": {"align": 3}}, sub("1", "902", "align"), sub("2", "903", "align")],
+            received=T0)                                 # a log read at startup: submitted who knows when
+    s.set_queue({}, None, None, {"902": q("queued"), "903": q("running", elapsed=5)}, (), now=T0 + 1)
+    s.set_queue({}, None, None, {"902": q("running", elapsed=5)}, (), now=T0 + 30)
+    s.apply([sub("3", "904", "align")], received=T0 + 40)      # caught up late, but it had started an hour ago
+    s.set_queue({}, None, None, {"904": q("running", elapsed=3600)}, (), now=T0 + 60)
+    assert s.waits == {}
+    assert s.snapshot(now=T0 + 60)["time"] == {}
+
+
+def test_typical_wait_and_run_per_rule_go_in_the_snapshot_and_details():
+    s = _queued_state()
+    s.apply([sub("1", "910", "align"), sub("2", "911", "align"), sub("3", "912", "align")], received=T0 + 10)
+    s.set_queue({}, None, None, {e: q("queued") for e in ("910", "911", "912")}, (), now=T0 + 20)
+    s.set_queue({}, None, None, {"910": q("running", elapsed=10), "911": q("running", elapsed=0),
+                                 "912": q("queued")}, (), now=T0 + 50)     # waited 30 and 40
+    s.apply([{"t": "done", "job": "1", "rule": "align"}], received=T0 + 140)            # ran 100
+    s.set_queue({}, None, None, {"911": q("running", elapsed=60), "912": q("running", elapsed=0)}, (), now=T0 + 110)
+    assert s.waits == {"910": 30, "911": 40, "912": 100}
+    t = s.snapshot(now=T0 + 110)["time"]["align"]
+    assert t == {"wait": 40, "run": 60, "n": 3}                      # runs: 100, 60 so far, 0 so far
+    d = s.details("align", None, now=T0 + 110)
+    assert d["waited"] == {"typical": 40, "longest": 100, "n": 3}
+    assert s.details("plots", None, now=T0 + 110)["waited"] is None
+
+
+def test_a_group_jobs_wait_counts_for_each_of_its_rules():
+    s = _queued_state()
+    s.apply([{"t": "submitted", "job": "aaaa-1", "external": "920",
+              "log": ".snakemake/slurm_logs/group_g_align_plots/920.log"}], received=T0 + 10)
+    s.set_queue({}, None, None, {"920": q("queued", group="g", rules=["align", "plots"])}, (), now=T0 + 20)
+    s.set_queue({}, None, None, {"920": q("running", elapsed=5, group="g", rules=["align", "plots"])}, (),
+                now=T0 + 50)
+    t = s.snapshot(now=T0 + 50)["time"]
+    assert t["align"]["wait"] == t["plots"]["wait"] == 35

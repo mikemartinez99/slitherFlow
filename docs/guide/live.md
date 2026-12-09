@@ -74,6 +74,14 @@ If a rule has a [`benchmark:`](https://snakemake.readthedocs.io/en/stable/snakef
 
 A failed job's row in **Details** has a **Log** button. It shows the end of that job's log (the last 80 lines, 16 KB at most) under the table; press it again to hide it. The log is the one the run's log named for the job: the SLURM log from its submission line, or, for a job run on this computer, the rule's `log:` file. A relative path is taken from the pipeline's folder (the one holding the log's `.snakemake` folder). The file is read with one `tail` where the log is (on the cluster, over the shared SSH connection), only when you press the button.
 
+## Where is the time going?
+
+On SLURM, when jobs are queued the box adds a line summing up why, from the reasons `squeue` gives (most common first), for example `42 queued: 30 Priority, 12 Resources`. `Priority` means other jobs are ahead in line; `Resources` means the cluster has no room for the job yet.
+
+slitherFlow also times how long each SLURM job waited in the queue: from when its submission line appeared in the log to when `squeue` first reported it running (it subtracts the run time `squeue` reports, so the figure is good to about one queue check). It only times jobs submitted while it is watching: jobs already in the log when it started count as unknown, not as short waits. A station's **Details** shows a **Waited** line (typical and longest wait), and the **Time** button at the foot of the box recolours the stations by the share of a typical job's time spent waiting, wait ÷ (wait + run): blue for mostly running, through violet, to magenta for mostly waiting. A small legend shows while it is on; stations with no timed jobs are left plain. A group job's wait counts for each of its rules.
+
+None of this costs the scheduler anything: it comes from the `squeue` call already made every `--queue-interval` seconds.
+
 ## Following a controller job's log
 
 If you run Snakemake itself as a cluster job, give `--log` the console log of that job (the file its output goes to) instead of Snakemake's own. These repeat every message with a prefix such as `INFO:snakemake.logging:`; slitherFlow ignores the repeats, so both kinds of log work.
