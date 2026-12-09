@@ -1324,6 +1324,10 @@ __LABELS__
       for (let k = 0; k < more; k++)
         for (const [line, a, b] of S[rule].hops) token(line, a, b, k * 400 / more);
     }
+    // in step: a station's pulse starts when it starts running, so the stations' would drift apart; every one is
+    // set to start at the page's time zero instead
+    for (const e of svg.querySelectorAll("#sf-live-lines .running"))
+      for (const a of e.getAnimations()) if (a.startTime !== 0) a.startTime = 0;
     tell(prev, snap);
     prev = snap;
     if (timeOn) heat(snap);

@@ -1282,3 +1282,10 @@ def test_a_details_row_count_in_other_digits_is_not_a_crash(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_running_stations_pulse_in_step(project):
+    # each station's animation starts when it starts running, so they'd drift apart: all are set to the page's clock
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    assert "a.startTime = 0" in page
