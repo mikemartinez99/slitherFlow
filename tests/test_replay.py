@@ -162,6 +162,10 @@ def test_state_over_http_never_runs_the_scheduler_and_rejects_bad_times(tmp_path
         with pytest.raises(urllib.error.HTTPError) as e:              # Details needs the live scheduler
             urllib.request.urlopen(url + "/details?rule=download")
         assert e.value.code == 404
+        for live_only in ("/tuning", "/joblog?id=1", "/snapshot.html"):       # nor these: no scheduler, no run
+            with pytest.raises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(url + live_only)
+            assert e.value.code == 404
     finally:
         srv.shutdown()
         srv.server_close()

@@ -1226,3 +1226,10 @@ def test_a_hanging_benchmark_read_does_not_hold_up_state(tmp_path):
             t.join(5)
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_replay_hides_the_tools_that_need_the_live_run(project):
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    rule = re.search(r"\n\s*(\.sf-replay #sf-[a-z]+(?:,\s*\.sf-replay #sf-[a-z]+)*)\s*{ display: none; }", page)
+    assert rule and sorted(re.findall(r"#(sf-[a-z]+)", rule.group(1))) == ["sf-notify", "sf-save", "sf-time", "sf-tune"]

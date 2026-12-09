@@ -107,6 +107,12 @@ class ReplayRun:
     def details(self, rule, usage=False, now=None, rows=200):
         return None
 
+    def tuning(self):                    # these need the live run's scheduler and its job logs
+        return None
+
+    def joblog(self, ident):
+        return None
+
     def wildcards(self):
         return {"values": self.timeline.values}
 

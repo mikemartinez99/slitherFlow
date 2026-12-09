@@ -361,7 +361,11 @@ def make_live_handler(page, run):
                     self._send("application/json", json.dumps(d))
             elif url.path == "/tuning":
                 run.step(time.time())
-                self._send("application/json", json.dumps(run.tuning()))
+                got = run.tuning()
+                if got is None:                         # a replay: there is no scheduler to ask
+                    self.send_error(404)
+                else:
+                    self._send("application/json", json.dumps(got))
             elif url.path == "/joblog":
                 run.step(time.time())
                 got = run.joblog(parse_qs(url.query).get("id", [""])[0])
@@ -382,6 +386,8 @@ def make_live_handler(page, run):
                     opts["w"] = q["w"][0]
                 run.step(time.time())
                 self._send("application/json", json.dumps(run.snapshot(time.time(), **opts)))
+            elif url.path == "/snapshot.html" and getattr(run, "replay", False):
+                self.send_error(404)                    # a replay has its own log to send instead
             elif url.path == "/snapshot.html":
                 run.step(time.time())
                 now = time.time()
@@ -1628,6 +1634,7 @@ REPLAY_JS = """
       border-radius: 6px; background: var(--bg); color: var(--ink); padding: 2px 8px; cursor: pointer; }
     #sf-timeline button { min-width: 34px; }
     .sf-replay #panel-details { display: none; }
+    .sf-replay #sf-notify, .sf-replay #sf-save, .sf-replay #sf-time, .sf-replay #sf-tune { display: none; }
     @media print { #sf-timeline { display: none; } }`;
   const replayBar = end => {
     document.head.append(Object.assign(document.createElement("style"), {textContent: REPLAY_CSS}));
