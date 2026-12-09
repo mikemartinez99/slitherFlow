@@ -79,6 +79,9 @@ def test_live_wires_up_serve_live(monkeypatch):
     assert seen["open_browser"] is False
     assert seen["scheduler"] == "auto" and seen["queue_interval"] == 20 and seen["port"] == 8000
     assert seen["project"] is None and seen["log"] == "x.log"
+    assert seen["replay"] is False
+    slitherflow.main(["live", str(SPEC), "--log", "x.log", "--no-browser", "--replay"])
+    assert seen["replay"] is True
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs SIGTERM and a bash fake ssh")

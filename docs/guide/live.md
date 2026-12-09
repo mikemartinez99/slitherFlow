@@ -66,6 +66,18 @@ What is shown at once costs nothing extra: it comes from the log and from the `s
 
 A group job runs several rules as one SLURM job, so its figures are the whole group's: it appears under each of its rules, labelled with its group. Without SLURM, Details shows the times from the log only.
 
+## Replay a run
+
+```shell
+slitherflow live my-pipeline_subway.yaml --log latest --replay
+```
+
+`--replay` reads the log once, as it is now, and plays the run back instead of following it. It works with a log file, `latest` and `ssh://`, on a finished run or one still going (the replay stops at the last line written). A bar under the map has play and pause, a slider over the run's log time, the time as the log wrote it with how far into the run that is ("Fri 4 Dec 12:03:40 · 1:12:03 in"), and a speed: the first choice plays the whole run in about a minute. Drag the slider, or use the arrow keys on it, to go to any time. Dots run along the lines while it plays or when you step forward a little; a jump, or going back, just redraws the map.
+
+The box says it is a replay; its time and estimate are the log's, as they stood at that point. Nothing asks `squeue` in a replay (there is no record of the queue's past), so nothing shows as queued: a job runs from the log's `rule` block to its end, and on a SLURM run whose log has no rule blocks the box counts jobs submitted and not yet finished, as live does without `squeue`. There is no Details either, since it asks the cluster about jobs as they are now.
+
+Moving about a long log is quick: the replay keeps the run's state every so often through the log and starts from the nearest one. On a made-up log of 80,000 jobs (15 MB), reading it took about 8 seconds and the saved states about 170 MB of memory; a jump took under a tenth of a second.
+
 ## Following a controller job's log
 
 If you run Snakemake itself as a cluster job, give `--log` the console log of that job (the file its output goes to) instead of Snakemake's own. These repeat every message with a prefix such as `INFO:snakemake.logging:`; slitherFlow ignores the repeats, so both kinds of log work.
@@ -77,6 +89,7 @@ If you run Snakemake itself as a cluster job, give `--log` the console log of th
 - **Jobs of rules that aren't on the map.** They count in the totals, and the box says how many there are, but nothing is drawn for them.
 - **Schedulers other than SLURM.** Without one, the box counts submitted jobs, not queued and running ones.
 - **A second run.** Start the command again for a new run.
+- **The queue's past, in a replay.** `--replay` can't show which jobs were queued, nor Details.
 
 A job that Snakemake retries (`--retries`) isn't a failure: its station stays amber and the box counts it as retried.
 
