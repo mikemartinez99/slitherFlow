@@ -384,6 +384,9 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
                    are the whole group's</dd>
   <dt>Job groups</dt><dd>Stations with the same lettered badge run together in group jobs; pointing at one lights
                    up the others. The box counts each group's cluster jobs</dd>
+  <dt>Notify</dt><dd>The tab's title shows how far the run is, with &#10007; once a job has failed and &#10003; when
+                   the run has finished cleanly. With <b>Notify</b> on, the browser also tells you when a job fails
+                   and when the run ends; it asks your permission first</dd>
 """
 
 # The --html page's words that the live page changes: a station's panel shows its jobs, and its code only on asking
@@ -632,6 +635,30 @@ const sfPick = (labels, f) => {
     placed.push(b);
     out[l.id] = b;
   }
+  return out;
+};
+// the tab's title: how far the run is, with a cross once a job has failed (or the run failed or was stopped) and a
+// tick once it has finished cleanly
+const sfTitle = (snap, base) => {
+  if (!snap || !snap.total) return base;
+  const bad = snap.failed || snap.ended === "failed" || snap.ended === "stopped";
+  return `${bad ? "✗ " : snap.ended === "finished" ? "✓ " : ""}${Math.round(100 * snap.done / snap.total)}% · ${base}`;
+};
+// what has happened between two snapshots that is worth a notification, as [{title, body}]: more jobs failed (at
+// the stations in `names`, rule -> station name, in map order) and the run ended. Nothing for the first snapshot:
+// what it shows was there before the page opened
+const sfNews = (prev, snap, names) => {
+  if (!prev) return [];
+  const out = [], rose = snap.failed - prev.failed, jobs = `${snap.done} of ${snap.total} jobs done`;
+  if (rose > 0) {
+    const at = Object.keys(names).filter(r => snap.rules[r] && snap.rules[r].failed > ((prev.rules[r] || {}).failed || 0))
+      .map(r => names[r]);
+    out.push({title: `${rose} job${rose === 1 ? "" : "s"} failed${at.length ? " at " + at.join(", ") : ""}`,
+              body: `${snap.failed} failed so far · ${jobs}`});
+  }
+  if (snap.ended && !prev.ended)
+    out.push({title: {finished: "The run finished", failed: "The run failed", stopped: "The run was stopped"}[snap.ended]
+                     || "The run ended", body: jobs + (snap.failed ? ` · ${snap.failed} failed` : "")});
   return out;
 };
 """
@@ -917,6 +944,36 @@ __LABELS__
     const to = sfStart(V.whole, mapBox.clientWidth, mapBox.clientHeight, xs);
     if (to) V.view(to.scale, to.x, to.y);
   };
+  // Notify: the tab's title always says how far the run is; with Notify on, the browser also says when more jobs
+  // have failed and when the run ends, for a viewer who is looking at something else
+  const pageTitle = document.title, stationNames = {};
+  for (const rule in S) stationNames[rule] = S[rule].name;
+  const NOTIFY = "Tell me with a browser notification when a job fails and when the run ends";
+  let notify = false;
+  const setNotify = (on, why) => {
+    notify = on;
+    notifyButton.classList.toggle("on", on);
+    notifyButton.setAttribute("aria-pressed", on);
+    notifyButton.title = why || NOTIFY;
+    try { localStorage.setItem("sf-notify", on ? "1" : ""); } catch (e) {}
+  };
+  const notifyButton = tool("sf-notify", "Notify", NOTIFY, () => {
+    if (notify) return setNotify(false);
+    if (!("Notification" in window)) return setNotify(false, "This browser can't show notifications");
+    // the browser asks the viewer, once; after a no it doesn't ask again, and only its own settings can change that
+    Promise.resolve(Notification.requestPermission()).then(p => p === "granted" ? setNotify(true)
+      : setNotify(false, "Off: the browser doesn't allow notifications from this page. Allow them in its site settings, then try again"));
+  });
+  try {                                            // on again after a reload, if the browser still allows it
+    if (localStorage.getItem("sf-notify") === "1" && Notification.permission === "granted") setNotify(true);
+  } catch (e) {}
+  const tell = (before, snap) => {
+    document.title = sfTitle(snap, pageTitle);
+    if (!notify) return;
+    for (const n of sfNews(before, snap, stationNames)) try {
+      new Notification(n.title, {body: n.body}).onclick = () => focus();
+    } catch (e) {}
+  };
   let prev = null, last = null;
   const draw = snap => {
     const started = snap.total > 0;                // before the Job stats table, every station is waiting
@@ -929,6 +986,7 @@ __LABELS__
       for (let k = 0; k < more; k++)
         for (const [line, a, b] of S[rule].hops) token(line, a, b, k * 400 / more);
     }
+    tell(prev, snap);
     prev = snap;
     place();
     relabel();

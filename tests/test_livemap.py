@@ -639,3 +639,49 @@ def test_the_live_page_can_move_the_view_and_the_plain_page_is_untouched(project
     page = live_page(m, project, sources, geometry(m, sources))
     assert page.count("window.sfView = {") == 1 and page.count("window.sfView.slack(") == 1
     assert "sfView" not in m.html(project, sources)
+
+
+# ---- Notify --------------------------------------------------------------------------------------------------
+def _snap(done, failed=0, ended=None, total=40, rules=None):
+    return {"total": total, "done": done, "failed": failed, "ended": ended, "rules": rules or {}}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_tab_title_shows_progress_and_a_mark_for_failed_or_finished(tmp_path):
+    snaps = [None, _snap(0, total=0), _snap(15), _snap(15, failed=1), _snap(40, ended="finished"),
+             _snap(40, failed=1, ended="finished"), _snap(15, ended="failed"), _snap(15, ended="stopped")]
+    out = json.loads(_node(tmp_path, f"process.stdout.write(JSON.stringify({json.dumps(snaps)}.map(s => sfTitle(s, 'Toy'))));"))
+    assert out == ["Toy", "Toy", "38% · Toy", "✗ 38% · Toy", "✓ 100% · Toy", "✗ 100% · Toy", "✗ 38% · Toy", "✗ 38% · Toy"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_news_is_more_failed_jobs_and_the_end_of_the_run_and_never_the_first_snapshot(tmp_path):
+    names = {"trim_reads": "Trim", "align": "Alignment"}
+    def rules(trim=0, align=0, other=0):
+        return {"align": {"failed": align}, "trim_reads": {"failed": trim}, "not_drawn": {"failed": other}}
+    def news(prev, snap):
+        return json.loads(_node(tmp_path, f"process.stdout.write(JSON.stringify(sfNews({json.dumps(prev)}, "
+                                          f"{json.dumps(snap)}, {json.dumps(names)})));"))
+    assert news(None, _snap(40, failed=2, ended="failed", rules=rules(align=2))) == []     # there when the page opened
+    assert news(_snap(10, rules=rules()), _snap(12, rules=rules())) == []
+    assert news(_snap(10, rules=rules()), _snap(12, failed=1, rules=rules(align=1))) == [
+        {"title": "1 job failed at Alignment", "body": "1 failed so far · 12 of 40 jobs done"}]
+    assert news(_snap(12, failed=1, rules=rules(align=1)), _snap(12, failed=4, rules=rules(trim=1, align=3)))[0]["title"] \
+        == "3 jobs failed at Trim, Alignment"                                              # in the map's order
+    assert news(_snap(12, failed=1, rules=rules(align=1)), _snap(13, failed=1, rules=rules(align=1))) == []
+    # a rule that isn't on the map has no station to name
+    assert news(_snap(12, rules={}), _snap(12, failed=1, rules={}))[0]["title"] == "1 job failed"
+    assert news(_snap(39, rules=rules()), _snap(40, ended="finished", rules=rules())) == [
+        {"title": "The run finished", "body": "40 of 40 jobs done"}]
+    assert news(_snap(40, ended="finished", rules=rules()), _snap(40, ended="finished", rules=rules())) == []   # once
+    both = news(_snap(12, rules=rules()), _snap(12, failed=1, ended="failed", rules=rules(trim=1)))
+    assert [n["title"] for n in both] == ["1 job failed at Trim", "The run failed"]
+    assert both[1]["body"] == "12 of 40 jobs done · 1 failed"
+    assert news(_snap(12, rules=rules()), _snap(12, ended="stopped", rules=rules()))[0]["title"] == "The run was stopped"
+
+
+def test_notify_is_on_the_live_page_only(project):
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    assert 'tool("sf-notify", "Notify"' in page and "<dt>Notify</dt>" in page
+    assert "sf-notify" not in m.html(project, sources)

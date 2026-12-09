@@ -66,6 +66,12 @@ What is shown at once costs nothing extra: it comes from the log and from the `s
 
 A group job runs several rules as one SLURM job, so its figures are the whole group's: it appears under each of its rules, labelled with its group. Without SLURM, Details shows the times from the log only.
 
+## Watching from another tab
+
+The tab's title shows how far the run is, for example `38% · My pipeline`. It gains a `✗` once a job has failed (or the run failed or was stopped) and a `✓` when the run has finished cleanly.
+
+**Notify**, at the foot of the box, turns on browser notifications: one when more jobs have failed, naming the station if it is on the map, and one when the run ends. The browser asks your permission the first time. If it refuses, the button stays off and its tooltip says why; allow notifications for the page in the browser's site settings and click it again. The choice is remembered for next time. You are not told about what had already happened when you opened the page.
+
 ## Following a controller job's log
 
 If you run Snakemake itself as a cluster job, give `--log` the console log of that job (the file its output goes to) instead of Snakemake's own. These repeat every message with a prefix such as `INFO:snakemake.logging:`; slitherFlow ignores the repeats, so both kinds of log work.
