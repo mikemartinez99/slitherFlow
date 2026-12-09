@@ -24,7 +24,7 @@ ERROR_BLOCK = re.compile(r"^Error in (rule|group) (\S+):$")
 FINISHED = re.compile(r"^Finished job(?:id:)? (\d+)(?: \(Rule: (.+)\)|\.)")
 RETRY = re.compile(r"^Trying to restart job (\S+?)\.")
 SLURM_RUN_ID = re.compile(r"^SLURM run ID: (\S+)")
-STEPS = re.compile(r"^\d+ of \d+ steps \(")           # one per job that finished, a group's after all its jobs
+STEPS = re.compile(r"^\d+ of (\d+) steps \(")           # one per job that finished, a group's after all its jobs
 SUBMITTED = re.compile(r"^Job (\S+) has been submitted with SLURM jobid (\S+)(?: \(log: (.+?)\)\.?$)?")
 FIELD = re.compile(r"^    (\w+): ?(.*)$")                # a block's own fields, not the ones nested deeper
 STOPPED = ("Terminating processes on user request",     # Ctrl-C or a kill: the run was stopped
@@ -153,8 +153,8 @@ class LogReader:
             self.block = ("error", m.group(2), {}) if m.group(1) == "rule" else ("group", m.group(2), {})
         elif m := FINISHED.match(line):
             self.out.append({"t": "done", "job": m.group(1), "rule": m.group(2)})
-        elif STEPS.match(line):
-            self.out.append({"t": "step"})
+        elif m := STEPS.match(line):
+            self.out.append({"t": "step", "total": int(m.group(1))})     # the total grows after a checkpoint
         elif m := RETRY.match(line):
             self.out.append({"t": "retry", "job": m.group(1)})
         elif m := SLURM_RUN_ID.match(line):

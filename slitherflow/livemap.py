@@ -510,7 +510,7 @@ const sfCounts = (c, started) => {
   if (!started) return "Waiting for the run…";
   if (!c || !c.total) return "No jobs in this run";
   const rest = Math.max(0, c.total - c.done - c.running - c.queued - c.failed);
-  const bits = [`${c.done} of ${c.total} done`];
+  const bits = [`${c.done} of ${c.more ? "at least " : ""}${c.total} done`];     // more: a checkpoint is adding jobs
   if (c.running) bits.push(`${c.running} running`);
   if (c.queued) bits.push(`${c.queued} queued`);
   if (rest) bits.push(`${rest} to come`);
@@ -788,7 +788,7 @@ __LABELS__
     const s = S[rule];
     const none = started && !c.total && !c.done && !c.running && !c.queued && !c.failed;
     const state = none ? "none" :                 // nothing to do: up to date, or its rule isn't in this run
-      c.failed ? "failed" : c.running ? "running" : started && c.total && c.done >= c.total ? "done" :
+      c.failed ? "failed" : c.running ? "running" : started && c.total && c.done >= c.total && !c.more ? "done" :
       c.done ? "partial" : "";                    // part done, waiting for more of what it needs
     const queued = c.queued && !c.running && state !== "failed" && state !== "done";
     const share = c.total ? Math.min(100, 100 * c.done / c.total) : 0;
@@ -859,9 +859,10 @@ __LABELS__
       box.querySelector("i").style.width = pct + "%";
       const busy = Object.entries(snap.rules).filter(([r, c]) => S[r] && (c.running || c.failed));   // queued only: its ring says so
       box.querySelector("ul").innerHTML = busy.map(([r, c]) => `<li class="${c.failed ? "failed" : ""}"><span>${
-        esc(S[r].name)}</span><span>${c.done}/${c.total || "?"}${c.running ? ` · ${c.running} running` : ""}${
+        esc(S[r].name)}</span><span>${c.done}/${c.total || "?"}${c.more ? "+" : ""}${c.running ? ` · ${c.running} running` : ""}${
         c.queued ? ` · ${c.queued} queued` : ""}${c.failed ? ` · ${c.failed} failed` : ""}</span></li>`).join("");
       if (snap.off_map) notes.push(["", `${snap.off_map} job${snap.off_map === 1 ? "" : "s"} from rules not on the map`]);
+      if (snap.grown && !snap.ended) notes.push(["", `${snap.grown} job${snap.grown === 1 ? "" : "s"} added since the run began (checkpoints): a station's total may still grow`]);
       if (snap.queue_note) notes.push(["", snap.queue_note]);
       if (snap.connection) notes.push(["warn", "⚠ " + snap.connection]);
       const ends = {finished: "The run finished", failed: "The run failed", stopped: "The run was stopped"};

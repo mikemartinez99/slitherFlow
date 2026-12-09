@@ -17,7 +17,8 @@ def state(log, map_rules):
 def test_counts_from_a_local_run():
     s = state(LOCAL_RUN, map_rules={"download", "make_samples", "stage_reference"})
     snap = s.snapshot(now=T0)
-    assert snap["rules"]["download"] == {"total": 1, "done": 1, "running": 0, "queued": 0, "failed": 0, "retried": 0}
+    assert snap["rules"]["download"] == {"total": 1, "done": 1, "running": 0, "queued": 0, "failed": 0, "retried": 0,
+                                         "more": False}
     assert snap["rules"]["stage_reference"]["total"] == 0          # Review Focus 5: nothing to do
     assert snap["ended"] == "finished"
 
@@ -469,3 +470,58 @@ def test_details_sends_at_most_200_rows_but_sums_up_them_all():
     assert (r["n"], r["min"], r["max"], r["near"]) == (30, 0, 29 * 60, 0)
     assert d["waiting"] == {"Priority": 10}
     assert len(_big().details("align", None, now=T0, limit=1000)["jobs"]) == 460
+
+
+# A checkpoint adds jobs after the Job stats table, which is printed once: only the steps lines give the new total
+GROWN_RUN = """Job stats:
+job        count
+-------  -------
+all            1
+split          1
+work           1
+total          3
+
+[Fri Dec  4 12:00:00 2026]
+localcheckpoint split:
+    jobid: 1
+DAG of jobs will be updated after completion.
+
+[Fri Dec  4 12:00:05 2026]
+Finished jobid: 1 (Rule: split)
+1 of 6 steps (17%) done
+
+[Fri Dec  4 12:00:06 2026]
+localrule work:
+    jobid: 4
+
+[Fri Dec  4 12:00:07 2026]
+localrule work:
+    jobid: 5
+
+[Fri Dec  4 12:00:09 2026]
+Finished jobid: 4 (Rule: work)
+2 of 6 steps (33%) done
+
+[Fri Dec  4 12:00:10 2026]
+Finished jobid: 5 (Rule: work)
+3 of 6 steps (50%) done
+"""
+
+
+def test_jobs_added_by_a_checkpoint_raise_the_totals():
+    snap = state(GROWN_RUN, map_rules={"split", "work"}).snapshot(now=T0)
+    assert snap["total"] == 6 and snap["grown"] == 3              # the steps lines' total, not the table's
+    work = snap["rules"]["work"]
+    assert (work["done"], work["total"], work["more"]) == (2, 2, True)     # never "2 of 1"; and it may not be all
+    assert snap["rules"]["split"]["more"] is False
+
+
+def test_a_rule_that_outgrew_the_table_is_complete_once_the_run_ends():
+    log = GROWN_RUN + "\n[Fri Dec  4 12:00:20 2026]\n6 of 6 steps (100%) done\nComplete log(s): /x/y.log\n"
+    snap = state(log, map_rules={"work"}).snapshot(now=T0)
+    assert snap["ended"] == "finished" and snap["rules"]["work"]["more"] is False
+
+
+def test_a_run_without_checkpoints_has_not_grown():
+    snap = state(LOCAL_RUN, map_rules={"download"}).snapshot(now=T0)
+    assert snap["grown"] == 0 and snap["rules"]["download"]["more"] is False

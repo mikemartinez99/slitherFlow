@@ -25,6 +25,7 @@ class RunState:
     def __init__(self, map_rules):
         self.map_rules = set(map_rules)
         self.totals = {}                # rule -> jobs, from the latest Job stats table
+        self.steps_total = 0            # the run's jobs by the latest `N of M steps` line: more after a checkpoint
         self.done = {}                  # rule -> Finished lines seen
         self.done_total = 0             # including those whose rule is unknown
         self.job_rule = {}              # job -> rule, from start and error events
@@ -163,6 +164,7 @@ class RunState:
 
     def _step(self, e, received):
         """`N of M steps done` comes once per finished submission, after all of a group's Finished lines."""
+        self.steps_total = e.get("total") or self.steps_total
         if self.unclaimed:
             self._drop_a_group(self.batch)
         self.unclaimed = False
@@ -213,12 +215,19 @@ class RunState:
     def _end(self, e, received):
         self.ended = "stopped" if e.get("stopped") else "finished" if e["ok"] else "failed"
 
+    def _total(self):
+        """The run's jobs: the Job stats table's, or the latest steps line's once a checkpoint has added some."""
+        return max(sum(self.totals.values()), self.steps_total)
+
     def snapshot(self, now):
-        """{"rules": {rule: {total, done, running, queued, failed, retried}} for the rules on the map, then the
-        run's total, done, failed, retried, elapsed (seconds, None before any timestamp), ended (None, "finished",
+        """{"rules": {rule: {total, done, running, queued, failed, retried, more}} for the rules on the map, then the
+        run's total, grown, done, failed, retried, elapsed (seconds, None before any timestamp), ended (None, "finished",
         "failed" or "stopped"), slurm_run_id, queue_note, off_map (jobs of rules not on the map), and the whole
         run's queued and running: the scheduler's jobs, each once (from_scheduler true), or else none queued and
-        the jobs running here, with submitted the jobs sent to a scheduler and not yet over (a group once)."""
+        the jobs running here, with submitted the jobs sent to a scheduler and not yet over (a group once).
+        A checkpoint adds jobs after the Job stats table, which Snakemake prints once: the run's total is then the
+        steps lines' (grown: how many were added), and a rule seen with more jobs than the table gave it has those
+        as its total, with `more` true until the run ends, since others may follow."""
         failed_by_rule, running_by_rule = {}, {}
         for rule in self.failed.values():
             failed_by_rule[rule] = failed_by_rule.get(rule, 0) + 1
@@ -228,7 +237,7 @@ class RunState:
         rules = {}
         for rule in self.map_rules:
             q = (self.queue or {}).get(rule, {})
-            rules[rule] = {
+            c = rules[rule] = {
                 "total": self.totals.get(rule, 0),
                 "done": self.done.get(rule, 0),
                 "running": q.get("running", 0) + running_by_rule.get(rule, 0),    # squeue's, and any run here
@@ -236,12 +245,16 @@ class RunState:
                 "failed": failed_by_rule.get(rule, 0),
                 "retried": self.retried.get(rule, 0),
             }
+            seen = c["done"] + c["running"] + c["queued"] + c["failed"]
+            c["more"] = seen > c["total"] and self.ended is None
+            c["total"] = max(c["total"], seen)
         elapsed = None
         if self.first is not None:
             elapsed = (self.last - self.first).total_seconds()
             if self.ended is None:
                 elapsed += now - self.last_received
-        return {"rules": rules, "total": sum(self.totals.values()), "done": self.done_total,
+        listed = sum(self.totals.values())
+        return {"rules": rules, "total": self._total(), "grown": self._total() - listed, "done": self.done_total,
                 "failed": len(self.failed), "retried": self.retried_total, "elapsed": elapsed,
                 "ended": self.ended, "slurm_run_id": self.slurm_run_id, "queue_note": self.queue_note,
                 "off_map": sum(n for r, n in self.totals.items() if r not in self.map_rules),
@@ -278,7 +291,7 @@ class RunState:
         span = (end - start).total_seconds()
         if n == 0 or span <= 0:
             return None
-        left = max(sum(self.totals.values()) - self.done_total, 0)
+        left = max(self._total() - self.done_total, 0)
         return round(left * span / n)
 
     def ids_for(self, rule):

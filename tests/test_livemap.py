@@ -609,3 +609,12 @@ def test_the_live_page_can_switch_between_light_and_dark(project):
     fixed = slitherflow.draw(SPEC_WITH_RULE_KEYS)       # a map in fixed colours can't switch: no button
     assert 'id="sf-theme"' not in live_page(fixed, project, sources, geometry(fixed, sources))
     assert "sf-theme" not in m.html(project, sources)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_station_whose_total_may_grow_says_at_least(tmp_path):
+    from slitherflow.livemap import COUNTS_JS
+    (tmp_path / "c.js").write_text(COUNTS_JS + 'process.stdout.write(sfCounts({total: 31, done: 31, running: 0, '
+                                   'queued: 0, failed: 0, retried: 0, more: true}, true));', encoding="utf-8")
+    out = subprocess.run(["node", str(tmp_path / "c.js")], capture_output=True, text=True, encoding="utf-8")
+    assert out.stdout == "31 of at least 31 done"
