@@ -45,20 +45,25 @@ def station_rules(m, sources):
 def geometry(m, sources):
     """What the page needs to draw a run on the map, as plain JSON:
     {"lines": [{"pts": [[x, y], ...], "colour"}], "width": line width, "corner": the radius of its bends,
-     "stations": {rule: {"boxes": [[x0, y0, x1, y1], ...], "name", "hops": [[line, from, to, next rule or None]]}},
+     "stations": {rule: {"boxes": [[x0, y0, x1, y1], ...], "name", "hops": [[line, from, to, next rule or None]],
+                         "labels": [[x0, y0, x1, y1], ...] (a box for each line of its labels)}},
      "labels": [[x0, y0, x1, y1], ...] (the stations' labels, for a group's badge to keep clear of)}.
     A hop is the stretch of a line from one of the rule's stations (`from`, a length along the line) to the next
     station on it (`to`), or to the line's end; it lights up as the rule's jobs finish, and tokens run along it."""
     cv = m.canvas
     found, _ = match_rules(cv.hotspots, sources)
-    names = {}
+    names, own = {}, {}                              # rule -> its station's name; its labels' boxes
+    markers = {tuple(b) for b, _, _ in cv.stations}
     for box, key, name, wanted in cv.hotspots:
-        names.setdefault(found[key][1] or (str(wanted) if wanted is not None else str(name)), str(name))
+        rule = found[key][1] or (str(wanted) if wanted is not None else str(name))
+        names.setdefault(rule, str(name))
+        if tuple(box) not in markers:
+            own.setdefault(rule, []).append([round(v, 1) for v in box])
     boxes = station_rules(m, sources)
     lines = [{"pts": [[round(x, 1), round(y, 1)] for x, y in pts], "colour": colour}
              for (pts, _), colour in zip(cv.lines, cv.line_colours)]
-    stations = {rule: {"boxes": [[round(v, 1) for v in b] for b in bs], "name": names[rule], "hops": []}
-                for rule, bs in boxes.items()}
+    stations = {rule: {"boxes": [[round(v, 1) for v in b] for b in bs], "name": names[rule], "hops": [],
+                       "labels": own.get(rule, [])} for rule, bs in boxes.items()}
     for i, ln in enumerate(lines):
         stops = []                                   # (length along the line, rule) of each station it passes
         for rule, bs in boxes.items():
@@ -73,7 +78,6 @@ def geometry(m, sources):
             to = nxt[0] if nxt else end
             if to - at > 12:                         # a line ending at the station: no token to send nowhere
                 stations[rule]["hops"].append([i, round(at, 1), round(to, 1), nxt[1] if nxt else None])
-    markers = {tuple(b) for b, _, _ in cv.stations}
     labels = [[round(v, 1) for v in box] for box, _, _, _ in cv.hotspots if tuple(box) not in markers]
     return {"lines": lines, "stations": stations, "width": cv.s["line_width"], "corner": cv.s["corner"],
             "labels": labels}
@@ -330,7 +334,7 @@ def live_page(m, project, sources, geo):
     layer before </body>."""
     html = m.html(project, sources, every_station=True)     # a station with no code still shows its jobs
     data = json.dumps(geo).replace("<", "\\u003c")    # no "</script>" or "<!--" for the HTML parser to see
-    extra = LIVE_BOX + LIVE_JS.replace("__COUNTS__", COUNTS_JS.strip()).replace("__DETAILS__", DETAILS_JS.strip()).replace("__GEO__", data)
+    extra = LIVE_BOX + LIVE_JS.replace("__COUNTS__", COUNTS_JS.strip()).replace("__DETAILS__", DETAILS_JS.strip()).replace("__LABELS__", LABELS_JS.strip()).replace("__GEO__", data)
     for was, now in LIVE_WORDING:
         if html.count(was) != 1:
             raise RuntimeError(f"the --html page has changed: update LIVE_WORDING's {was[:40]!r}")
@@ -381,7 +385,27 @@ LIVE_CSS = """
   #sf-live-lines .track.running, #sf-live-lines .track.failed, #sf-live-lines .track.partial { opacity: 1; }
   #sf-live-lines .track.queued { opacity: 1; stroke: #9ca3af; stroke-dasharray: 3 3; }
   #sf-live-lines .ring { fill: none; stroke-width: 4; stroke-linecap: round; transition: stroke-dasharray 0.4s; }
+  /* --sf-u is map units per screen pixel: on a big map zoomed right out, the rings and the glow keep a least
+     size on screen */
+  #sf-live-lines .track, #sf-live-lines .ring { stroke-width: max(4px, calc(var(--sf-u, 1) * 3px)); }
   #sf-live-lines .ring.running { stroke: #f59e0b; animation: sf-pulse 1.2s ease-in-out infinite; }
+  /* a running station breathes: a glow round it swells and fades; a failed one has a still, red glow */
+  #sf-live-lines .glow { fill: none; stroke: none; }
+  #sf-live-lines .glow.running { stroke: #f59e0b; stroke-opacity: 0.3;
+                                 stroke-width: max(14px, calc(var(--sf-u, 1) * 16px));
+                                 animation: sf-breathe 2.4s ease-in-out infinite; }
+  #sf-live-lines .glow.failed { stroke: #dc2626; stroke-opacity: 0.3;
+                                stroke-width: max(10px, calc(var(--sf-u, 1) * 14px)); }
+  @keyframes sf-breathe {
+    0%, 100% { stroke-width: max(6px, calc(var(--sf-u, 1) * 8px)); stroke-opacity: 0.55; }
+    50% { stroke-width: max(22px, calc(var(--sf-u, 1) * 26px)); stroke-opacity: 0.2; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #sf-live-lines .glow.running, #sf-live-lines .ring.running { animation: none; }
+  }
+  /* labels too small to read: those of the stations with something going on are enlarged, the rest step back */
+  #map svg > text { transition: opacity 0.3s; }
+  #map svg > text.sf-dim { opacity: 0.35; }
   #sf-live-lines .ring.done { stroke: #16a34a; }
   #sf-live-lines .ring.partial { stroke: #f59e0b; }
   #sf-live-lines .ring.failed { stroke: #dc2626; }
@@ -545,11 +569,31 @@ const sfDetails = (d, all) => {
 };
 """
 
+# Labels too small to read on a big map zoomed right out. Kept apart from LIVE_JS so the tests can run it.
+LABELS_JS = """
+// how much to enlarge a label of `size` map units at `k` screen px per unit: under 10 px it goes to 12 px (at most 4x)
+const sfGrow = (size, k) => size * k >= 10 ? 1 : Math.min(4, 12 / (size * k));
+// which labels to enlarge by `f`, each about its point `at` (the side facing its station): the most urgent first
+// (`rank`: 0 is no need), and none that would run into one already enlarged. Gives {id: its enlarged box}
+const sfPick = (labels, f) => {
+  const out = {}, placed = [];
+  if (f <= 1) return out;
+  for (const l of labels.filter(l => l.rank > 0).sort((a, b) => b.rank - a.rank)) {
+    const [ax, ay] = l.at, b = l.box.map((v, i) => i % 2 ? ay + (v - ay) * f : ax + (v - ax) * f);
+    if (placed.some(p => b[0] < p[2] && p[0] < b[2] && b[1] < p[3] && p[1] < b[3])) continue;
+    placed.push(b);
+    out[l.id] = b;
+  }
+  return out;
+};
+"""
+
 LIVE_JS = """
 <script>
 (() => {
 __COUNTS__
 __DETAILS__
+__LABELS__
   const G = __GEO__, NS = "http://www.w3.org/2000/svg";
   const svg = document.querySelector("#map svg"), layer = document.createElementNS(NS, "g");
   layer.id = "sf-live";
@@ -563,6 +607,17 @@ __DETAILS__
   const CLEAR = 9;                                 // ring: 6 outside the station; halo: 2.5 round the letters
   const texts = [...svg.querySelectorAll(":scope > text")].map(t => ({t, b: t.getBBox()}));
   const near = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  // whose label each text is: `rule#n`, for the nth station of the rule (before any label moves)
+  const dist = (b, x, y) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3]));
+  for (const [rule, st] of Object.entries(G.stations)) for (const [x0, y0, x1, y1] of st.labels || []) {
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    let n = 0;
+    st.boxes.forEach((b, i) => { if (dist(b, cx, cy) < dist(st.boxes[n], cx, cy)) n = i; });
+    for (const o of texts) {
+      const tx = o.b.x + o.b.width / 2, ty = o.b.y + o.b.height / 2;
+      if (!o.of && tx > x0 - 2 && tx < x1 + 2 && ty > y0 - 2 && ty < y1 + 2) o.of = rule + "#" + n;
+    }
+  }
   for (const st of Object.values(G.stations)) for (const [x0, y0, x1, y1] of st.boxes) {
     const ring = {x: x0 - CLEAR, y: y0 - CLEAR, width: x1 - x0 + 2 * CLEAR, height: y1 - y0 + 2 * CLEAR};
     for (const hit of texts.filter(o => near(o.b, ring))) {
@@ -636,15 +691,62 @@ __DETAILS__
       const ring = {x: x0 - 4, y: y0 - 4, width: w + 8, height: h + 8, rx: r + 4, pathLength: 100};
       // the ring sits just outside the station, so it can go under the labels with the lines; a veil over the
       // station fades it when its rule has no jobs
+      const glow = el("rect", {...ring, class: "glow"}, under);
       const track = el("rect", {...ring, class: "track"}, under);
       const arc = el("rect", {...ring, class: "ring", "data-rule": rule}, under);
       const veil = el("rect", {x: x0 - 1, y: y0 - 1, width: w + 2, height: h + 2, rx: r + 1, class: "veil"});
-      return {fill, track, arc, veil};
+      return {fill, track, arc, veil, glow};
     });
     // each stretch of line to the next station starts dimmed, and lights up as this rule's jobs finish
     const shade = st.hops.map(([line, a, b]) => el("path", {d: rounded(slice(G.lines[line].pts, a, b), G.lines[line].pts),
       pathLength: 100, class: "shade", "stroke-width": G.width + 2, "stroke-dasharray": "0 0 100 0"}, shades));
-    S[rule] = {marks, shade, name: st.name, hops: st.hops};
+    S[rule] = {marks, shade, name: st.name, hops: st.hops, rank: 0};
+  }
+  // Labels too small to read (a big map, zoomed right out): the labels of stations with jobs running, queued or
+  // failed, and of the one pointed at, are enlarged to a readable size, growing away from their station; the
+  // rest fade. Where two would collide, the more urgent is enlarged.
+  const labels = {};                               // `rule#n` -> its texts, their box, the point facing the station
+  for (const o of texts) if (o.of) (labels[o.of] = labels[o.of] || {rule: o.of.split("#")[0], texts: []}).texts.push(o);
+  for (const [id, l] of Object.entries(labels)) {
+    const bs = l.texts.map(o => o.b), [x0, y0, x1, y1] = G.stations[l.rule].boxes[+id.split("#")[1]];
+    l.id = id;
+    l.box = [Math.min(...bs.map(b => b.x)), Math.min(...bs.map(b => b.y)),
+             Math.max(...bs.map(b => b.x + b.width)), Math.max(...bs.map(b => b.y + b.height))];
+    const cx = (l.box[0] + l.box[2]) / 2, cy = (l.box[1] + l.box[3]) / 2;
+    l.at = cy > y1 ? [cx, l.box[1]] : cy < y0 ? [cx, l.box[3]] : cx < x0 ? [l.box[2], cy] : [l.box[0], cy];
+    l.size = Math.max(...l.texts.map(o => parseFloat(o.t.getAttribute("font-size")) || 0));
+  }
+  const nameSize = Math.max(0, ...Object.values(labels).map(l => l.size));
+  let scale = 0, pointed = null, shown = "";
+  const relabel = () => {
+    const f = scale && nameSize ? sfGrow(nameSize, scale) : 1;
+    const list = Object.values(labels).map(l => ({...l, rank: l.rule === pointed ? 4 : S[l.rule].rank}));
+    const big = sfPick(list, f), any = Object.keys(big).length > 0;
+    const key = f.toFixed(3) + Object.keys(big).join() + list.map(l => l.rank).join("");
+    if (key === shown) return;
+    shown = key;
+    for (const l of list) for (const o of l.texts) {
+      o.t.style.transformOrigin = big[l.id] ? `${l.at[0]}px ${l.at[1]}px` : "";
+      o.t.style.transform = big[l.id] ? `scale(${f})` : "";
+      o.t.classList.toggle("sf-dim", any && !l.rank);        // one too close to a bigger one keeps its ink
+    }
+  };
+  let due = 0;
+  const measure = () => {                          // screen pixels per map unit, as the view changes
+    due = 0;
+    const m = svg.getScreenCTM(), k = m ? m.a : 0;
+    if (!k || Math.abs(k - scale) < scale * 0.001) return;
+    scale = k;
+    svg.style.setProperty("--sf-u", (1 / k).toFixed(4));
+    relabel();
+  };
+  const soon = () => { if (!due) due = requestAnimationFrame(measure); };
+  new MutationObserver(soon).observe(svg, {attributes: true, attributeFilter: ["viewBox"]});
+  new ResizeObserver(soon).observe(document.getElementById("map"));
+  soon();
+  for (const g of document.querySelectorAll(".sf-hot")) {
+    g.addEventListener("pointerenter", () => { pointed = g.dataset.rule; relabel(); });
+    g.addEventListener("pointerleave", () => { if (pointed === g.dataset.rule) pointed = null; relabel(); });
   }
   // a station's look, from its rule's counts in a snapshot; `started` once the run's Job stats are known
   const paint = (rule, c, started) => {
@@ -661,8 +763,10 @@ __DETAILS__
       m.veil.setAttribute("class", "veil " + state);
       m.track.setAttribute("class", "track " + (queued ? "queued" : state));
       m.arc.setAttribute("class", "ring " + state);
+      m.glow.setAttribute("class", "glow " + state);
       m.arc.setAttribute("stroke-dasharray", state === "running" && part === 0 ? "0.01 100" : `${part} 100`);
     }
+    s.rank = state === "failed" ? 3 : state === "running" ? 2 : queued ? 1 : 0;
     const lit = state === "done" || state === "none" ? 100 : share;     // its line, only as far as its jobs are done
     for (const p of s.shade) p.setAttribute("stroke-dasharray", `0 ${lit} 100 0`);
   };
@@ -746,6 +850,7 @@ __DETAILS__
         for (const [line, a, b] of S[rule].hops) token(line, a, b, k * 400 / more);
     }
     prev = snap;
+    relabel();
     drawGroups(snap);
     counts(snap);
   };

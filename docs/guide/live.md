@@ -8,11 +8,13 @@ If your run uses [job groups](https://snakemake.readthedocs.io/en/stable/executi
 |---|---|
 | Empty | Nothing has happened yet |
 | Dashed grey ring | Jobs are queued, none running (SLURM only) |
-| Pulsing amber ring | A job is running. The ring fills as jobs finish |
+| Pulsing amber ring, with a glow that swells and fades | A job is running. The ring fills as jobs finish |
 | Steady amber ring | Some jobs are done and none is running |
 | Green | All its jobs are done |
 | Faded | Its rule has no jobs in this run: its outputs are up to date, or the map names a rule the run doesn't have (check the station's `rule:` key) |
 | Red | A job failed and wasn't retried |
+
+On a big map shown whole, the labels can be too small to read. The labels of stations with jobs running, queued or failed are then enlarged and the rest fade; point at any station to enlarge its label, or zoom in to read them all. Where two enlarged labels would overlap, the more urgent one (failed, then running, then queued) is enlarged. If your system asks for reduced motion, nothing pulses.
 
 You need a spec first, as for any map (see the [quick start](../quickstart.md)), and a Snakemake run to follow: start it, then start `live` on its log. `live` only watches: it never changes your pipeline, installs anything on the cluster, or needs a flag added to your Snakemake command.
 

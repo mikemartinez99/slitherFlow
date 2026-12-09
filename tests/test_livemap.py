@@ -461,8 +461,8 @@ CANNED = {"rule": "star_align", "asked": {"cpus": 8, "mem": 32 * GiB, "limit": 1
 
 
 def _node(tmp_path, js):
-    from slitherflow.livemap import DETAILS_JS
-    (tmp_path / "d.js").write_text("const esc = t => String(t);\n" + DETAILS_JS + js, encoding="utf-8")
+    from slitherflow.livemap import DETAILS_JS, LABELS_JS
+    (tmp_path / "d.js").write_text("const esc = t => String(t);\n" + DETAILS_JS + LABELS_JS + js, encoding="utf-8")
     out = subprocess.run(["node", str(tmp_path / "d.js")], capture_output=True, text=True, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     return out.stdout
@@ -554,3 +554,38 @@ def test_details_use_the_servers_sums_and_offer_more(tmp_path):
     assert "640 · 0:00:00 to 0:58:20 in (median 0:30:00)" in html and "12 near a limit" in html
     assert "30 · Resources" in html and "Show more (153 of 900)" in html
     assert "Usage for the 200 jobs most worth checking; 700 more without it" in html
+
+
+def test_geometry_gives_each_station_its_labels():
+    m = slitherflow.draw(SPEC_WITH_RULE_KEYS)
+    geo = geometry(m, {})
+    for st in geo["stations"].values():
+        assert st["labels"] and all(len(b) == 4 for b in st["labels"])
+    assert sorted(b for st in geo["stations"].values() for b in st["labels"]) == sorted(geo["labels"])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_small_labels_grow_to_a_readable_size(tmp_path):
+    # a 15-unit name at 1, 0.7, 0.5 and 0.1 px per unit: left alone from 10 px up, else 12 px, at most 4 times
+    out = _node(tmp_path, "process.stdout.write([1, 0.7, 0.5, 0.1].map(k => sfGrow(15, k)).join('|'));")
+    assert [round(float(v), 2) for v in out.split("|")] == [1, 1, 1.6, 4]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_more_urgent_label_grows_where_two_would_collide(tmp_path):
+    labels = [{"id": "queued", "box": [0, 10, 100, 25], "at": [50, 10], "rank": 1},
+              {"id": "failed", "box": [106, 10, 206, 25], "at": [156, 10], "rank": 3},
+              {"id": "far", "box": [600, 10, 700, 25], "at": [650, 10], "rank": 2},
+              {"id": "idle", "box": [900, 10, 1000, 25], "at": [950, 10], "rank": 0}]
+    out = json.loads(_node(tmp_path, f"process.stdout.write(JSON.stringify(sfPick({json.dumps(labels)}, 2)));"))
+    assert sorted(out) == ["failed", "far"]           # the queued one would run into the failed one; idle: no need
+    assert out["failed"] == [56, 10, 256, 40]         # grown away from its station, about the point facing it
+    assert json.loads(_node(tmp_path, f"process.stdout.write(JSON.stringify(sfPick({json.dumps(labels)}, 1)));")) == {}
+
+
+def test_running_stations_glow_on_the_live_page_only(project):
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    assert ".glow.running" in page and "sfPick" in page
+    assert re.search(r"prefers-reduced-motion: reduce\)\s*{[^}]*\.glow\.running[^}]*animation: none", page)
+    assert ".glow.running" not in m.html(project, sources) and "sfPick" not in m.html(project, sources)
