@@ -396,6 +396,13 @@ LIVE_WORDING = [
      LIVE_HELP + "</dl>"),                                                         # computer: no one to share with
     ('<p id="hint">Point at a station to see its code; click it to keep the code open.',
      '<p id="hint">Point at a station to see its jobs; click it to keep them open and show its code.'),
+    # the live script places the first view (see sfStart) and lets the view go past the map's right-hand end, to
+    # bring what the run's box covers out from under it
+    ("  reset();\n  if (!openLinked()) start();",
+     "  reset();\n  window.sfView = {view, whole, slack: () => 0, linked: openLinked()};\n"
+     "  if (!window.sfView.linked) start();"),
+    ("    vb.x = Math.min(Math.max(vb.x, fit.x), fit.x + fit.w - vb.w);",
+     "    vb.x = Math.min(Math.max(vb.x, fit.x), fit.x + fit.w - vb.w + (window.sfView ? window.sfView.slack(vb, fit) : 0));"),
 ]
 
 
@@ -600,6 +607,15 @@ const sfDetails = (d, all) => {
 LABELS_JS = """
 // how much to enlarge a label of `size` map units at `k` screen px per unit: under 10 px it goes to 12 px (at most 4x)
 const sfGrow = (size, k) => size * k >= 10 ? 1 : Math.min(4, 12 / (size * k));
+// The first view of a map much wider than the window (W by H px): as tall as the window, so its labels can be read,
+// across the stations at `xs` (those with jobs running), or from the start. Fit still shows the whole map. null:
+// the whole map is nearly as big, so start with that
+const sfStart = (whole, W, H, xs) => {
+  const all = Math.min(W / whole.w, H / whole.h), scale = Math.min(1.5, H / whole.h);
+  if (scale < all * 1.2) return null;
+  const w = W / scale, mid = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : whole.x + w / 2;
+  return {scale, x: Math.max(whole.x, Math.min(mid - w / 2, whole.x + whole.w - w)), y: whole.y + (whole.h - H / scale) / 2};
+};
 // which labels to enlarge by `f`, each about its point `at` (the side facing its station): the most urgent first
 // (`rank`: 0 is no need), and none that would run into one already enlarged. Gives {id: its enlarged box}
 const sfPick = (labels, f) => {
@@ -873,6 +889,21 @@ __LABELS__
     if (lost) notes.push(["warn", "⚠ " + lost]);
     box.querySelector(".notes").innerHTML = notes.map(([k, t]) => `<p class="${k}">${esc(t)}</p>`).join("");
   };
+  // the first view, once the first snapshot says where the jobs are: unless the viewer has already moved it
+  const side = document.getElementById("sf-side"), mapBox = document.getElementById("map"), V = window.sfView;
+  const opened = svg.getAttribute("viewBox");
+  let placed = !V || V.linked;                      // a link to one step has its own view
+  if (V) V.slack = (vb, fit) => vb.w < fit.w * 0.999 ? (side.offsetWidth + 24) * vb.w / mapBox.clientWidth : 0;
+  const place = () => {
+    if (placed) return;
+    placed = true;
+    if (svg.getAttribute("viewBox") !== opened) return;
+    const centres = min => Object.entries(S).filter(([, s]) => s.rank >= min)
+      .flatMap(([rule]) => G.stations[rule].boxes.map(b => (b[0] + b[2]) / 2));
+    const xs = centres(2).length ? centres(2) : centres(1);
+    const to = sfStart(V.whole, mapBox.clientWidth, mapBox.clientHeight, xs);
+    if (to) V.view(to.scale, to.x, to.y);
+  };
   let prev = null, last = null;
   const draw = snap => {
     const started = snap.total > 0;                // before the Job stats table, every station is waiting
@@ -886,6 +917,7 @@ __LABELS__
         for (const [line, a, b] of S[rule].hops) token(line, a, b, k * 400 / more);
     }
     prev = snap;
+    place();
     relabel();
     drawGroups(snap);
     counts(snap);

@@ -618,3 +618,24 @@ def test_a_station_whose_total_may_grow_says_at_least(tmp_path):
                                    'queued: 0, failed: 0, retried: 0, more: true}, true));', encoding="utf-8")
     out = subprocess.run(["node", str(tmp_path / "c.js")], capture_output=True, text=True, encoding="utf-8")
     assert out.stdout == "31 of at least 31 done"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_wide_map_opens_filling_the_height_where_the_jobs_are(tmp_path):
+    whole = {"x": 0, "y": 0, "w": 3000, "h": 1000}
+    def at(w, h, xs):
+        return json.loads(_node(tmp_path, f"process.stdout.write(JSON.stringify(sfStart({json.dumps(whole)}, {w}, {h}, {xs})));"))
+    assert at(1400, 800, [1500, 1700]) == {"scale": 0.8, "x": 725, "y": 0}      # 1750 units across, about 1600
+    assert at(1400, 800, []) == {"scale": 0.8, "x": 0, "y": 0}                  # nothing running: the start
+    assert at(1400, 800, [2950]) == {"scale": 0.8, "x": 1250, "y": 0}           # never past the end
+    assert at(1400, 480, [100]) is None                 # the whole map nearly fills this window: leave it
+    small = {"x": 0, "y": 0, "w": 900, "h": 200}        # a small wide map isn't blown up past 1.5 px a unit
+    out = json.loads(_node(tmp_path, f"process.stdout.write(JSON.stringify(sfStart({json.dumps(small)}, 800, 600, [])));"))
+    assert out == {"scale": 1.5, "x": 0, "y": -100}
+
+
+def test_the_live_page_can_move_the_view_and_the_plain_page_is_untouched(project):
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    assert page.count("window.sfView = {") == 1 and page.count("window.sfView.slack(") == 1
+    assert "sfView" not in m.html(project, sources)
