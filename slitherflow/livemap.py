@@ -463,6 +463,11 @@ LIVE_CSS = """
   #sf-run ul { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; }
   #sf-run li { display: flex; justify-content: space-between; gap: 16px; }
   #sf-run li.failed { color: #dc2626; }
+  #sf-run .tools { display: flex; flex-wrap: wrap; gap: 6px; }
+  #sf-run .tools:not(:empty) { margin-top: 8px; }
+  #sf-run .tools button { font: 12px system-ui, sans-serif; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+                          border: 1px solid var(--edge); background: var(--bg); color: var(--ink); }
+  #sf-run .tools button.on { border-color: #f59e0b; }
   #sf-run .notes p { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
   #sf-run .notes p.warn { color: #b45309; }
   #sf-run .notes p.end { color: #16a34a; font-weight: 600; }
@@ -507,7 +512,7 @@ LIVE_CSS = """
 
 LIVE_BOX = """
 <div id="sf-side"><div id="sf-run"><b>Waiting for the run…</b> <span class="muted"></span><div class="bar"><i></i></div>
-<ul></ul><div class="groups"></div><div class="notes"></div></div></div>
+<ul></ul><div class="groups"></div><div class="notes"></div><div class="tools"></div></div></div>
 """
 
 # A rule's counts for the top of its panel, as HTML: `c` is its entry in a snapshot's "rules" (or undefined),
@@ -847,6 +852,14 @@ __LABELS__
     }, delay);
   };
   const box = document.getElementById("sf-run");
+  // a button in the row at the foot of the run's box: tool("sf-x", "Label", "what it does", button => ...)
+  const tool = (id, label, title, click) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.id = id; b.textContent = label; b.title = title;
+    b.addEventListener("click", () => click(b));
+    box.querySelector(".tools").append(b);
+    return b;
+  };
   document.getElementById("sf-side").append(document.getElementById("zoom"));    // the buttons, under the box
   const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
   const clock = secs => { secs = Math.round(secs); const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60;
