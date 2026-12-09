@@ -639,3 +639,132 @@ def test_the_live_page_can_move_the_view_and_the_plain_page_is_untouched(project
     page = live_page(m, project, sources, geometry(m, sources))
     assert page.count("window.sfView = {") == 1 and page.count("window.sfView.slack(") == 1
     assert "sfView" not in m.html(project, sources)
+
+
+# ---- Why did it fail? a job's log ------------------------------------------------------------------------------
+ODD = "logs/it's $(touch pwned); x.log"
+JOBLOG_LOG = DETAILS_LOG.replace("(log: .snakemake/slurm_logs/rule_align/600.log)", f"(log: {ODD})")
+
+
+def _joblog_run(tmp_path, run_cmd=None):
+    run, calls = _details_run(tmp_path, log=JOBLOG_LOG, run_cmd=run_cmd)
+    if run_cmd is None:                                  # the real shell, to show the path is quoted
+        real = LocalLog(tmp_path / "run.log").run
+        run.source.run = lambda cmd: calls.append(cmd) or (real(cmd) if "tail" in cmd else "")
+    return run, calls
+
+
+def test_a_jobs_log_is_read_with_tail_from_the_path_the_log_named(tmp_path):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / ODD).write_text("".join(f"line {i}\n" for i in range(200)))
+    run, calls = _joblog_run(tmp_path)
+    got = run.joblog("600")
+    assert got["path"] == ODD and got["note"] is None
+    assert got["text"].splitlines() == [f"line {i}" for i in range(120, 200)]          # the last 80 lines
+    assert not (tmp_path / "pwned").exists() and len(calls) == 1 and calls[0].count("tail") == 2
+    assert run.joblog("1") == got                        # by Snakemake's job id too
+
+
+def test_a_jobs_log_is_cut_to_16_kb(tmp_path):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / ODD).write_text("".join("x" * 1000 + "\n" for _ in range(80)))
+    got = _joblog_run(tmp_path)[0].joblog("600")
+    assert len(got["text"].encode()) <= 16384 and "16 KB" in got["note"]
+
+
+def test_a_missing_job_log_is_a_note(tmp_path):
+    got = _joblog_run(tmp_path)[0].joblog("600")
+    assert got["text"] == "" and "not there" in got["note"]
+
+
+def test_an_unknown_job_is_404_and_runs_nothing(tmp_path):
+    run, calls = _joblog_run(tmp_path)
+    assert run.joblog("999") is None and run.joblog("600; rm -rf /") is None
+    srv, url = _serve(run)
+    try:
+        for q in ("id=999", "id=", "", "id=%2Fetc%2Fpasswd"):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(url + "/joblog?" + q)
+            assert e.value.code == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert calls == []
+
+
+def test_a_hanging_tail_does_not_hold_up_state(tmp_path):
+    started, release = threading.Event(), threading.Event()
+
+    def hang(cmd):
+        if "tail" in cmd:
+            started.set()
+            release.wait(10)
+        return ""
+    run, _ = _joblog_run(tmp_path, run_cmd=hang)
+    srv, url = _serve(run)
+    t = threading.Thread(target=lambda: urllib.request.urlopen(url + "/joblog?id=600").read(), daemon=True)
+    try:
+        t.start()
+        assert started.wait(5)
+        t0 = time.time()
+        json.load(urllib.request.urlopen(url + "/state"))
+        json.load(urllib.request.urlopen(url + "/details?rule=align"))
+        assert time.time() - t0 < 1
+    finally:
+        release.set()
+        t.join(5)
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_joblog_over_http(tmp_path):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / ODD).write_text("Traceback <module>\nMemoryError\n")
+    run, calls = _joblog_run(tmp_path)
+    srv, url = _serve(run)
+    try:
+        for _ in range(2):                               # /state and the queue never read a job's log
+            json.load(urllib.request.urlopen(url + "/state"))
+            run.poll_queue()
+        assert not any("tail" in c for c in calls)
+        got = json.load(urllib.request.urlopen(url + "/joblog?id=600"))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert got == {"path": ODD, "text": "Traceback <module>\nMemoryError\n", "note": None}
+
+
+REAL_ESC = """const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));\n"""
+
+
+def _node_esc(tmp_path, js):
+    """As _node, with the page's own esc(), to check what reaches the page is escaped."""
+    from slitherflow.livemap import DETAILS_JS
+    (tmp_path / "e.js").write_text(REAL_ESC + DETAILS_JS + js, encoding="utf-8")
+    out = subprocess.run(["node", str(tmp_path / "e.js")], capture_output=True, text=True, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    return out.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_failed_row_has_a_log_button_and_the_log_shows_under_the_table(tmp_path):
+    html = _node_esc(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false));")
+    assert html.count('class="log"') == 1 and 'data-id="7000100">Log</button>' in html and "<pre>" not in html
+    log = {"id": "7000100", "path": "logs/<a>.log", "text": "File \"<module>\"\nMemoryError\n", "note": None}
+    html = _node_esc(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false, {json.dumps(log)}));")
+    assert 'data-id="7000100">Hide log</button>' in html
+    tail = html.split("</table>")[-1]
+    assert "<pre>File &quot;&lt;module&gt;&quot;\nMemoryError\n</pre>" in tail and "logs/&lt;a&gt;.log" in tail
+    reading = {"id": "7000100"}
+    html = _node_esc(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false, {json.dumps(reading)}));")
+    assert "Reading" in html and "<pre>" not in html
+    gone = {"id": "7000100", "path": "x.log", "text": "", "note": "the log file is not there (yet)"}
+    html = _node_esc(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false, {json.dumps(gone)}));")
+    assert "not there (yet)" in html and "<pre>" not in html
+
+
+def test_the_log_in_details_does_not_count_as_the_rules_code(project):
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    assert "#panel:not(:has(pre))" not in page and "#panel:not(:has(#panel-body pre))" in page
+    assert "joblog?id=" in page

@@ -525,3 +525,23 @@ def test_a_rule_that_outgrew_the_table_is_complete_once_the_run_ends():
 def test_a_run_without_checkpoints_has_not_grown():
     snap = state(LOCAL_RUN, map_rules={"download"}).snapshot(now=T0)
     assert snap["grown"] == 0 and snap["rules"]["download"]["more"] is False
+
+
+# ---- a job's log file, for Why did it fail? -----------------------------------------------------------------
+def test_a_jobs_log_is_the_slurm_log_of_its_latest_attempt_or_its_rules_log():
+    s = RunState({"align"})
+    s.apply([{"t": "files", "job": "5", "log": "logs/align/a.log", "benchmark": None},
+             {"t": "start", "job": "5", "rule": "align"},
+             sub("5", "4100001", "align"), sub("5", "4100002", "align"),
+             {"t": "files", "job": "6", "log": "logs/align/b.log", "benchmark": None},
+             {"t": "start", "job": "6", "rule": "align"}], received=T0)
+    assert s.log_for("4100001") == (True, ".snakemake/slurm_logs/rule_align/4100001.log")
+    assert s.log_for("5") == (True, ".snakemake/slurm_logs/rule_align/4100002.log")   # the latest attempt's
+    assert s.log_for("6") == (True, "logs/align/b.log")                               # run here: the rule's log
+    assert s.log_for("nope") == (False, None) and s.log_for("") == (False, None)
+
+
+def test_a_job_without_a_logged_log_is_known_but_has_no_path():
+    s = RunState({"align"})
+    s.apply([{"t": "start", "job": "7", "rule": "align"}], received=T0)
+    assert s.log_for("7") == (True, None)

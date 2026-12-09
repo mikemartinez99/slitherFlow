@@ -60,6 +60,7 @@ class RunState:
         self.slurm_jobs = {}            # scheduler job id -> the latest squeue entry for it (kept once it has gone)
         self.at_once = {}               # rule -> most of its jobs seen running at once
         self.finish_times = []          # log time of each Finished line, for the whole run's estimate
+        self.ext_log = {}               # scheduler job id -> the log its submission line named
 
     def apply(self, events, received):
         for e in events:
@@ -132,6 +133,7 @@ class RunState:
         if e["external"] not in r["attempts"]:
             r["attempts"].append(e["external"])
         r["submitted"] = self.last
+        self.ext_log[e["external"]] = e.get("log")
         for part in PurePosixPath(e.get("log") or "").parts:     # .../rule_<rule>/[<wildcards>/]<id>.log
             if part.startswith("rule_") and r["rule"] is None:
                 r["rule"] = part[len("rule_"):]
@@ -140,6 +142,22 @@ class RunState:
             group, rules, partial = read_job_name(folder, set(self.totals))
             if group:
                 self._learn(e["external"], group, rules, partial)
+
+    def _files(self, e, received):
+        r = self._record(e["job"])
+        for key in ("log", "benchmark"):
+            if e.get(key):
+                r[key] = e[key]
+
+    def log_for(self, job):
+        """(known, path or None): the log the run's log named for a scheduler job, or for a Snakemake job its latest
+        attempt's, or if it ran here its rule's `log:`. Ids are only looked up, never used in a command."""
+        if job in self.ext_log:
+            return True, self.ext_log[job]
+        r = self.jobs.get(job)
+        if r is None:
+            return False, None
+        return True, self.ext_log.get(r["attempts"][-1]) if r["attempts"] else r.get("log")
 
     def _over(self, job):
         """A job is over: its own submission, else (it ran inside a group, whose members the log doesn't name)

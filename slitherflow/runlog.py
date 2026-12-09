@@ -4,8 +4,8 @@
     events = r.feed(chunk_of_bytes)     # call as the log grows
     events += r.finish()                # when it has stopped
 
-Events are dicts with a "t" key: stats, time, start, done, step, error, retry, slurm, submitted, end (see the methods
-below for their fields; a stopped run's end has "stopped": True). The wording is Snakemake 9's, plus the SLURM executor plugin's two lines; Snakemake 8's
+Events are dicts with a "t" key: stats, time, start, done, step, error, retry, slurm, submitted, files, end (see the
+methods below for their fields; a stopped run's end has "stopped": True). The wording is Snakemake 9's, plus the SLURM executor plugin's two lines; Snakemake 8's
 `Finished job N.` is understood too.
 
 A controller's console shows every message twice, once as is and once as `INFO:snakemake.logging:<message>` (the
@@ -180,6 +180,9 @@ class LogReader:
             return
         kind, name, fields = self.block
         self.block = None
+        log = fields.get("log", "").split(" (check log file", 1)[0].split(", ")[0].strip() or None
+        if fields.get("jobid") and (log or fields.get("benchmark")):    # where the job writes: for its Details
+            self.out.append({"t": "files", "job": fields["jobid"], "log": log, "benchmark": fields.get("benchmark")})
         if kind == "start":
             if "jobid" in fields:
                 self.out.append({"t": "start", "job": fields["jobid"], "rule": name})

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlparse
 
 SSH = os.environ.get("SLITHERFLOW_SSH", "ssh").split()      # for testing without a cluster
@@ -24,6 +24,17 @@ def _decode(out):
 def _remote(path):
     """A path for the remote shell: quoted, but with a leading ~/ left for it to expand."""
     return "~/" + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
+
+
+def job_file(source, path):
+    """`path`, a file the run's log names (a job's log or benchmark), quoted for a shell where the log is. A relative
+    path is relative to the pipeline's working directory: the folder holding the log's `.snakemake` folder, or for
+    another log (a controller job's console) the log's own folder."""
+    if not path.startswith(("/", "~/")):
+        parts = PurePosixPath(str(source.path)).parts
+        at = max((i for i, p in enumerate(parts) if p == ".snakemake"), default=len(parts) - 1)
+        path = str(PurePosixPath(*parts[:at], path)) if at else path
+    return _remote(path)
 
 
 def _private_dir():

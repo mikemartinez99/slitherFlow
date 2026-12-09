@@ -10,6 +10,7 @@ next station lighting up likewise, a token running along that line for each job 
 import json
 import math
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -17,7 +18,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from .follow import TIMEOUT, open_log
+from .follow import TIMEOUT, job_file, open_log
 from .interactive import match_rules, rule_sources
 from .maps import draw, load_spec
 from .style import THEME_ROLES, THEMES
@@ -111,6 +112,7 @@ def _nearest(pts, box):
 
 
 MAX_IDS, USAGE_TTL = 200, 60                  # sacct: one call of 200 jobs at most, kept a minute
+JOBLOG_LINES, JOBLOG_BYTES = 80, 16384        # the end of a failed job's log, on asking
 
 
 class LiveRun:
@@ -202,6 +204,30 @@ class LiveRun:
             with self.lock:
                 self._fetching.pop(rule).set()
 
+    def joblog(self, job):
+        """{"path", "text", "note"}: the end of a job's log (JOBLOG_LINES lines, JOBLOG_BYTES at most), read where
+        the run is, outside the lock; None for a job the run's log doesn't know. The path is only ever one the
+        run's log named for that job."""
+        with self.lock:
+            known, path = self.state.log_for(job)
+        if not known:
+            return None
+        if not path:
+            return {"path": None, "text": "", "note": "the run's log names no log file for this job"}
+        q = job_file(self.source, path)
+        note = None
+        try:
+            text = self.source.run(f"test -r {q} || exit 3; tail -n {JOBLOG_LINES} {q} | tail -c {JOBLOG_BYTES}")
+        except subprocess.CalledProcessError as e:
+            text = ""
+            note = "the log file is not there (yet), or cannot be read" if e.returncode == 3 else \
+                "could not read the log: " + _why(e).replace("squeue", "tail")
+        except FAILURES as e:
+            text, note = "", "could not read the log: " + _why(e).replace("squeue", "tail")
+        if note is None and len(text.encode("utf-8")) >= JOBLOG_BYTES:
+            note = "only its last 16 KB"
+        return {"path": path, "text": text, "note": note}
+
     def snapshot(self, now=None):
         with self.lock:
             snap = self.state.snapshot(time.time() if now is None else now)
@@ -246,6 +272,13 @@ def make_live_handler(page, run):
                     self.send_error(404)
                 else:
                     self._send("application/json", json.dumps(d))
+            elif url.path == "/joblog":
+                run.step(time.time())
+                got = run.joblog(parse_qs(url.query).get("id", [""])[0])
+                if got is None:
+                    self.send_error(404)
+                else:
+                    self._send("application/json", json.dumps(got))
             elif url.path == "/state":
                 run.step(time.time())
                 self._send("application/json", json.dumps(run.snapshot(time.time())))
@@ -382,6 +415,9 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
                    station should be done. On SLURM, opening it also asks the cluster (sacct) what the jobs used,
                    at most once a minute; amber marks a job near its memory or time limit. A group job's figures
                    are the whole group's</dd>
+  <dt>Why did it fail?</dt><dd>In Details, a failed job has a Log button: it shows the last 80 lines of the
+                   log the run named for that job (its SLURM log, or for a job run here its rule's log), read
+                   with one <code>tail</code> on each click</dd>
   <dt>Job groups</dt><dd>Stations with the same lettered badge run together in group jobs; pointing at one lights
                    up the others. The box counts each group's cluster jobs</dd>
 """
@@ -474,7 +510,7 @@ LIVE_CSS = """
   #sf-run.failed .notes p.end { color: #dc2626; }
   .sf-counts { padding: 6px 12px; font: 13px system-ui, sans-serif; border-bottom: 1px solid var(--edge); }
   .sf-counts .failed { color: #dc2626; }
-  #panel:not(:has(pre)) #panel-copy, #panel:not(:has(pre)) #panel-code { display: none; }  /* no code here */
+  #panel:not(:has(#panel-body pre)) #panel-copy, #panel:not(:has(#panel-body pre)) #panel-code { display: none; }  /* no code here */
   /* the code waits for Show code: until then a panel shows the counts and where the rule is */
   #panel:not(.code) #panel-body > :not(.sf-counts), #panel:not(.code) #panel-copy { display: none; }
   #panel-link { display: none; }        /* a link to this computer's page: of no use to anyone else */
@@ -493,6 +529,10 @@ LIVE_CSS = """
   #sf-details .amber { color: #b45309; font-weight: 600; }
   #sf-details small, #sf-details .muted { color: var(--muted); }
   #sf-details button.all { margin-top: 4px; }
+  #sf-details button.log { font-size: 11px; padding: 0 5px; margin-left: 4px; }
+  #sf-details .joblog { margin-top: 6px; }
+  #sf-details .joblog pre { max-height: 240px; max-width: 640px; overflow: auto; margin: 4px 0 0; padding: 6px 8px;
+                            font-size: 11.5px; border: 1px solid var(--edge); border-radius: 6px; }
   .sf-counts .grp { margin-top: 4px; color: var(--muted); max-width: 360px; }
   .sf-counts .grp b { color: var(--ink); font-weight: 600; }
   .sf-tag { display: inline-block; min-width: 9px; padding: 0 4px; border-radius: 4px; color: #fff;
@@ -555,7 +595,8 @@ const sfOrder = jobs => jobs.map((j, i) => [j, i]).sort(([a, i], [b, k]) => {
   const rank = j => j.state === "failed" ? 0 : j.state === "running" ? 1 : 2;
   return rank(a) - rank(b) || (rank(a) === 1 ? sfRisk(b) - sfRisk(a) : 0) || i - k;
 }).map(([j]) => j);
-const sfDetails = (d, all) => {
+// `log`: a failed job's log, open under the table: {id} while it is read, then {id, path, text, note}
+const sfDetails = (d, all, log) => {
   const out = [], line = (k, v) => out.push(`<tr><th>${k}</th><td>${v}</td></tr>`);
   const a = d.asked || {}, grp = d.shared ? ", for the group" : "";
   if (a.cpus || a.mem || a.limit)
@@ -596,13 +637,18 @@ const sfDetails = (d, all) => {
         const st = j.slurm_state && j.slurm_state !== "COMPLETED" ? j.slurm_state.toLowerCase().replace(/_/g, " ")
           : j.state;
         const tc = sfNear(j.elapsed, j.limit) ? ' class="amber"' : "", mc = sfNear(j.max_rss, j.mem_req) ? ' class="amber"' : "";
-        return `<tr class="${esc(j.state)}"><td>${name}</td><td>${esc(st)}${j.reason ? `<br><small>${esc(j.reason)}</small>` : ""}</td>` +
+        const btn = j.state === "failed" ? ` <button type="button" class="log" data-id="${esc(j.id)}">${
+          log && log.id === j.id ? "Hide log" : "Log"}</button>` : "";
+        return `<tr class="${esc(j.state)}"><td>${name}</td><td>${esc(st)}${btn}${j.reason ? `<br><small>${esc(j.reason)}</small>` : ""}</td>` +
           `<td${tc}>${sfDur(j.elapsed)}${j.limit ? ` / ${sfDur(j.limit)}` : ""}</td><td${mc}>${sfMem(j.max_rss)}${
           j.mem_req ? ` / ${sfMem(j.mem_req)}` : ""}</td><td>${sfDur(j.cpu_time)}</td></tr>`;
       }).join("") + "</table>";
     const total = d.rows_total || jobs.length;
     if (rows.length < total) html += `<button type="button" class="all">Show more (${rows.length} of ${total})</button>`;
   } else html += '<p class="muted">No jobs yet</p>';
+  if (log) html += `<div class="joblog"><small>Log of job ${esc(log.id)}${log.path ? `: ${esc(log.path)}` : ""}${
+    log.text ? " (its end)" : ""}</small>${!("text" in log) ? '<p class="muted">Reading…</p>' : log.text ?
+    `<pre>${esc(log.text)}</pre>` : ""}${log.note ? `<p class="muted">${esc(log.note)}</p>` : ""}</div>`;
   if (d.more) html += `<p class="muted">Usage for the 200 jobs most worth checking; ${d.more} more without it</p>`;
   return html;
 };
@@ -1058,10 +1104,13 @@ __LABELS__
   sec.id = "sf-details";
   document.getElementById("panel-body").after(sec);
   let dRule = null, dData = null, dAll = false, dTimer = null, dPending = false, dRows = 200;
+  let dLog = null;                                 // the failed job's log shown under the table, kept across redraws
   const dRender = () => {
     if (!dData) { sec.innerHTML = '<p class="muted">Loading…</p>'; return; }
     const note = dData.note ? `<p class="muted">${esc(dData.note)}</p>` : dPending ? '<p class="muted">Fetching usage…</p>' : "";
-    sec.innerHTML = sfDetails(dData, dAll) + note;
+    sec.innerHTML = sfDetails(dData, dAll, dLog) + note;
+    const pre = sec.querySelector(".joblog pre");
+    if (pre) pre.scrollTop = pre.scrollHeight;     // the end of a log is where it says what went wrong
     const r = panel.getBoundingClientRect(), pad = 12;      // grown with its details: keep it on the screen
     if (r.right > innerWidth - pad) panel.style.left = Math.max(pad, innerWidth - pad - r.width) + "px";
     if (r.bottom > innerHeight - pad) panel.style.top = Math.max(pad, innerHeight - pad - r.height) + "px";
@@ -1069,6 +1118,18 @@ __LABELS__
     if (all) all.addEventListener("click", e => {    // the rows already here, then 200 more at a time
       e.stopPropagation();
       if (!dAll && dData.jobs.length > 20) { dAll = true; dRender(); } else { dAll = true; dRows += 200; dFetch(false); }
+    });
+    for (const b of sec.querySelectorAll("button.log")) b.addEventListener("click", async e => {
+      e.stopPropagation();                         // a failed job's log, read only on this click; again hides it
+      const id = b.dataset.id, rule = dRule;
+      if (dLog && dLog.id === id) { dLog = null; dRender(); return; }
+      dLog = {id}; dRender();
+      let got;
+      try {
+        const r = await fetch(`joblog?id=${encodeURIComponent(id)}`, {cache: "no-store"});
+        got = r.ok ? await r.json() : {text: "", note: r.status === 404 ? "no such job in this run" : r.statusText};
+      } catch (err) { got = {text: "", note: "could not reach the slitherflow server"}; }
+      if (rule === dRule && dLog && dLog.id === id) { dLog = {id, ...got}; dRender(); }
     });
   };
   const dFetch = async usage => {
@@ -1088,6 +1149,7 @@ __LABELS__
     clearInterval(dTimer); dTimer = null;
     panel.classList.toggle("details", on);
     more.textContent = on ? "Hide details" : "Details";
+    dLog = null;
     if (!on) { dRule = null; dData = null; sec.innerHTML = ""; return; }
     const hot = document.querySelector(".sf-hot.on");
     dRule = hot && hot.dataset.rule; dAll = false; dData = null; dPending = true; dRows = 200;

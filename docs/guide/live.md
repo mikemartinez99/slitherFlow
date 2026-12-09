@@ -66,6 +66,10 @@ What is shown at once costs nothing extra: it comes from the log and from the `s
 
 A group job runs several rules as one SLURM job, so its figures are the whole group's: it appears under each of its rules, labelled with its group. Without SLURM, Details shows the times from the log only.
 
+### Why did a job fail?
+
+A failed job's row in **Details** has a **Log** button. It shows the end of that job's log (the last 80 lines, 16 KB at most) under the table; press it again to hide it. The log is the one the run's log named for the job: the SLURM log from its submission line, or, for a job run on this computer, the rule's `log:` file. A relative path is taken from the pipeline's folder (the one holding the log's `.snakemake` folder). The file is read with one `tail` where the log is (on the cluster, over the shared SSH connection), only when you press the button.
+
 ## Following a controller job's log
 
 If you run Snakemake itself as a cluster job, give `--log` the console log of that job (the file its output goes to) instead of Snakemake's own. These repeat every message with a prefix such as `INFO:snakemake.logging:`; slitherFlow ignores the repeats, so both kinds of log work.
