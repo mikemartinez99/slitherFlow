@@ -149,3 +149,17 @@ def test_a_filter_composes_with_a_replay(tmp_path):
     assert early["rules"]["trim"]["running"] == 1 and early["rules"]["align"]["total"] == 0
     assert late["rules"]["trim"]["done"] == 1 and late["rules"]["align"]["running"] == 1
     assert ["A", 2] in r.wildcards()["values"]                       # suggestions: from the whole log
+
+
+def test_a_job_with_named_wildcards_is_not_matched_by_its_log_folders_pieces():
+    # an ordinary SLURM log has both: the rule block's names win, in either order
+    named_first = STATS + block("trim", 1, "sample=A_1") + submitted("trim", 1, 4100001, "A_1/")
+    folder_first = STATS + submitted("trim", 1, 4100001, "A_1/") + block("trim", 1, "sample=A_1")
+    for log in (named_first, folder_first):
+        s = fold(log, {"trim"})
+        assert s.jobs_with("A_1") == {"1"} and s.jobs_with("A") == set() and s.jobs_with("1") == set()
+        assert s.wildcard_values() == [["A_1", 1]]
+
+
+def test_an_empty_value_is_not_a_value():
+    assert read_wildcards("sample=, chrom=1") == {"1"}

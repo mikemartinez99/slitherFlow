@@ -18,7 +18,7 @@ from .schedulers import read_job_name
 def read_wildcards(field):
     """The values of a rule block's `wildcards: sample=A, chrom=1` field: {"A", "1"}. A comma only ends a value
     where a name= follows, so a value with a comma (or an =) in it stays whole."""
-    return {part.partition("=")[2] for part in re.split(r", (?=\w+=)", field) if "=" in part}
+    return {part.partition("=")[2] for part in re.split(r", (?=\w+=)", field) if "=" in part} - {""}
 
 
 def _risk(j, mem_key="mem_req"):
@@ -70,8 +70,10 @@ class RunState:
         # To follow one wildcard value (a sample) through the map: the jobs with each value, and retries by job
         self.by_value = {}              # value -> {Snakemake job ids}
         self.retries_of = {}            # Snakemake job id -> retries
-        self._values = (None, None)     # (len(by_value) and the jobs in it when made, the list of values)
-        self.indexed = 0                # jobs added to by_value, each time: the list of values is made again
+        self.named = set()              # jobs with a rule block's wildcards: their log folder's pieces don't count
+        self.from_folder = {}           # job -> the values taken from its log folder
+        self._values = (None, None)     # (`indexed` when made, the list of values)
+        self.indexed = 0                # changes to by_value: the list of values is made again after one
 
     def apply(self, events, received):
         for e in events:
@@ -133,7 +135,11 @@ class RunState:
         self.running.add(e["job"])
         r = self._record(e["job"])
         r.update(rule=e["rule"], started=self.last, finished=None, done=False)
-        self._index(e["job"], read_wildcards(e.get("wildcards") or ""))
+        named = read_wildcards(e.get("wildcards") or "")
+        if named:                                   # names, and whole values: better than a folder's pieces
+            self.named.add(e["job"])
+            self._index(e["job"], self.from_folder.pop(e["job"], ()), drop=True)
+            self._index(e["job"], named)
         local = sum(1 for j in self._local_running() if self.job_rule.get(j) == e["rule"])
         self.at_once[e["rule"]] = max(self.at_once.get(e["rule"], 0), local)
         self.failed.pop(e["job"], None)         # started again: not failed any more
@@ -149,8 +155,10 @@ class RunState:
             if part.startswith("rule_") and r["rule"] is None:
                 r["rule"] = part[len("rule_"):]
         parts = PurePosixPath(e.get("log") or "").parts       # .../rule_<rule>/<values joined by _>/<id>.log
-        if len(parts) >= 3 and parts[-3].startswith("rule_"):  # no names here: the whole folder and each piece
-            self._index(e["job"], {parts[-2], *parts[-2].split("_")} - {""})
+        if len(parts) >= 3 and parts[-3].startswith("rule_") and e["job"] not in self.named:
+            values = {parts[-2], *parts[-2].split("_")} - {""}     # no names here: the whole folder and each piece
+            self.from_folder.setdefault(e["job"], set()).update(values)
+            self._index(e["job"], values)
         folder = PurePosixPath(e.get("log") or "").parent.name
         if folder.startswith("group_"):
             group, rules, partial = read_job_name(folder, set(self.totals))
@@ -232,10 +240,15 @@ class RunState:
     def _end(self, e, received):
         self.ended = "stopped" if e.get("stopped") else "finished" if e["ok"] else "failed"
 
-    def _index(self, job, values):
+    def _index(self, job, values, drop=False):
         for v in values:
             jobs = self.by_value.setdefault(v, set())
-            if job not in jobs:
+            if drop:
+                jobs.discard(job)
+                if not jobs:
+                    del self.by_value[v]
+                self.indexed += 1
+            elif job not in jobs:
                 jobs.add(job)
                 self.indexed += 1
 
