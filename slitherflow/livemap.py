@@ -22,6 +22,7 @@ from .interactive import match_rules, rule_sources
 from .maps import draw, load_spec
 from .style import THEME_ROLES, THEMES
 from .runlog import LogReader
+from .replay import ReplayRun
 from .runstate import RunState
 from .schedulers import FAILURES, Slurm, _why, make_scheduler
 
@@ -202,11 +203,16 @@ class LiveRun:
             with self.lock:
                 self._fetching.pop(rule).set()
 
-    def snapshot(self, now=None):
+    def snapshot(self, now=None, w=None):
         with self.lock:
-            snap = self.state.snapshot(time.time() if now is None else now)
+            snap = self.state.snapshot(time.time() if now is None else now, w)
         snap["connection"] = self.source.status
         return snap
+
+    def wildcards(self):
+        """{"values": [[value, jobs]]}: the wildcard values seen so far with the most jobs, for the filter."""
+        with self.lock:
+            return {"values": self.state.wildcard_values()}
 
     def start_queue_thread(self):
         def loop():
@@ -247,14 +253,27 @@ def make_live_handler(page, run):
                 else:
                     self._send("application/json", json.dumps(d))
             elif url.path == "/state":
+                q, opts = parse_qs(url.query), {}
+                if getattr(run, "replay", False) and "at" in q:     # a replay's time: a number, or a bad request
+                    try:
+                        opts["at"] = float(q["at"][0])
+                    except ValueError:
+                        return self.send_error(400)
+                    if not math.isfinite(opts["at"]):
+                        return self.send_error(400)
+                if q.get("w"):                          # follow one wildcard value
+                    opts["w"] = q["w"][0]
                 run.step(time.time())
-                self._send("application/json", json.dumps(run.snapshot(time.time())))
+                self._send("application/json", json.dumps(run.snapshot(time.time(), **opts)))
             elif url.path == "/snapshot.html":
                 run.step(time.time())
                 now = time.time()
                 name = time.strftime("slitherflow-snapshot-%Y-%m-%d-%H%M.html", time.localtime(now))
                 self._send("text/html; charset=utf-8", frozen_page(page, run.snapshot(now), now),
                            {"Content-Disposition": f'attachment; filename="{name}"'})
+            elif url.path == "/wildcards":
+                run.step(time.time())
+                self._send("application/json", json.dumps(run.wildcards()))
             else:
                 self.send_error(404)
 
@@ -293,7 +312,7 @@ def start_live_server(page, run, port):
 
 
 def serve_live(spec, project, log, scheduler, queue_interval, palette, theme, orientation,
-               port, open_browser):
+               port, open_browser, replay=False):
     """Draw the map, follow the run and serve the live page until Ctrl-C (or a SIGTERM, which tidies up the
     same way: the ssh connection, the remote tail and the private folder go too)."""
     on_main = threading.current_thread() is threading.main_thread()
@@ -303,7 +322,7 @@ def serve_live(spec, project, log, scheduler, queue_interval, palette, theme, or
         before = signal.signal(signal.SIGTERM, stop)
     try:
         _serve_live(spec, project, log, scheduler, queue_interval, palette, theme, orientation,
-                    port, open_browser)
+                    port, open_browser, replay)
     except KeyboardInterrupt:                        # while starting up; once serving, _serve_live says it
         print("\nstopped", flush=True)
     finally:
@@ -312,7 +331,7 @@ def serve_live(spec, project, log, scheduler, queue_interval, palette, theme, or
 
 
 def _serve_live(spec, project, log, scheduler, queue_interval, palette, theme, orientation,
-                port, open_browser):
+                port, open_browser, replay=False):
     from pathlib import Path
     if not Path(spec).is_file():
         sys.exit(f"spec not found: {spec}")
@@ -329,11 +348,16 @@ def _serve_live(spec, project, log, scheduler, queue_interval, palette, theme, o
     page = live_page(m, project, sources, geo, first)
     source = open_log(log, project)
     try:
-        run = LiveRun(source, RunState(set(rules)), scheduler, set(rules), queue_interval)
+        if replay:                                   # read the log once, then stop following it
+            print(f"reading {source}…", flush=True)
+            run = ReplayRun(source, set(rules))
+            source.close()
+        else:
+            run = LiveRun(source, RunState(set(rules)), scheduler, set(rules), queue_interval)
         server = start_live_server(page, run, port)
         run.start_queue_thread()
         url = f"http://127.0.0.1:{server.server_address[1]}/"
-        print(f"following {source} at {url}  (Ctrl-C to stop)", flush=True)
+        print(f"{'replaying' if replay else 'following'} {source} at {url}  (Ctrl-C to stop)", flush=True)
         if open_browser:
             webbrowser.open(url)
         try:
@@ -363,6 +387,7 @@ def live_page(m, project, sources, geo, theme=None):
         if html.count(was) != 1:
             raise RuntimeError(f"the --html page has changed: update LIVE_WORDING's {was[:40]!r}")
         html = html.replace(was, now)
+    extra = extra.replace("__REPLAY__", REPLAY_JS.strip("\n")).replace("__FILTER__", FILTER_JS.strip("\n"))
     top, _, rest = html.partition("</head>")         # styled before the page's own script places a linked panel
     switch = ""
     if m.canvas.auto_dark:
@@ -398,6 +423,12 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
                    station should be done. On SLURM, opening it also asks the cluster (sacct) what the jobs used,
                    at most once a minute; amber marks a job near its memory or time limit. A group job's figures
                    are the whole group's</dd>
+  <dt>Replay</dt><dd>With <code>--replay</code>, the bar under the map plays the log back: play or pause, drag
+                   to any time, pick a speed. Nothing shows as queued and there is no Details: the queue's past
+                   isn't kept</dd>
+  <dt>Filter</dt><dd>The Filter button in the box follows one sample (or any wildcard value) through the map:
+                   each station counts only the jobs with it, as seen so far, since the run doesn't say how many
+                   there will be; a station with none is faded</dd>
   <dt>Job groups</dt><dd>Stations with the same lettered badge run together in group jobs; pointing at one lights
                    up the others. The box counts each group's cluster jobs</dd>
   <dt>Notify</dt><dd>The tab's title shows how far the run is, with &#10007; once a job has failed and &#10003; when
@@ -963,6 +994,7 @@ __LABELS__
       if (snap.connection) notes.push(["warn", "⚠ " + snap.connection]);
       const ends = {finished: "The run finished", failed: "The run failed", stopped: "The run was stopped"};
       if (snap.ended) notes.push(["end", ends[snap.ended] || "The run ended"]);
+      if (snap.replay) notes.push(["", "A replay of the log: there is no queue to ask, so nothing shows as queued"]);
     }
     const rows = groupRows(snap);
     box.querySelector(".groups").innerHTML = rows.length ? '<div class="muted">Group jobs</div>' + rows.join("") : "";
@@ -1028,7 +1060,9 @@ __LABELS__
   };
   const track = () => {
     if (!follow || !V) return;
-    const ranked = min => Object.keys(S).filter(r => S[r].rank >= min).flatMap(r => G.stations[r].boxes);
+    // running stations, else queued: not failed ones, which Notify and their red glow already call out, and which
+    // would pull the view away from the work still going on
+    const ranked = rank => Object.keys(S).filter(r => S[r].rank === rank).flatMap(r => G.stations[r].boxes);
     const [x, y, w, h] = svg.getAttribute("viewBox").split(/[ ,]+/).map(Number);
     const to = sfFollow({x, y, w, h}, ranked(2).length ? ranked(2) : ranked(1));
     // at the map's edge the view can't reach its place: having tried once, don't glide on the spot at every snapshot
@@ -1048,7 +1082,8 @@ __LABELS__
   mapBox.addEventListener("pointerdown", letGo);
   mapBox.addEventListener("wheel", letGo, {passive: true});
   document.addEventListener("keydown", e => {      // the keys that move the map (see the page's own handler)
-    if (e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest("#panel, #help"))) return;
+    if (e.ctrlKey || e.metaKey || e.altKey ||
+        (e.target.closest && e.target.closest("#panel, #help, input, select, textarea"))) return;
     if (e.key.startsWith("Arrow") || "+=-_0".includes(e.key)) letGo();
   });
   let prev = null, last = null;
@@ -1083,8 +1118,10 @@ __LABELS__
   const counts = snap => {
     const started = !!(snap && snap.total), on = document.querySelector(".sf-hot.on");
     for (const [pid, rule] of Object.entries(panelRule)) {
-      const html = `<div class="name">${esc(rule)}</div>` + sfCounts(snap && snap.rules[rule], started) +
-        groupLine(rule, snap);
+      const f = snap && snap.filter, c = snap && snap.rules[rule];      // a filter: only the jobs with its value
+      const html = `<div class="name">${esc(rule)}</div>` + (f ? `<div class="grp">Jobs for <b>${esc(f.value)}</b>, ${
+        c && c.total ? "seen so far" : "none seen so far"}</div>` : "") + (f && !(c && c.total) ? "" :
+        sfCounts(c, started)) + groupLine(rule, snap);
       const hidden = document.getElementById(pid);
       if (hidden) { const s = strip(hidden); if (s.innerHTML !== html) s.innerHTML = html; }
       if (on && on.dataset.panel === pid) {
@@ -1253,18 +1290,158 @@ __LABELS__
     status(last, null);
     return;
   }
-  const poll = async () => {
+  // what /state is asked: Q.at (a replay's log time) and Q.w (a wildcard value to follow), set by their tools;
+  // `ticks` run before each poll, `drawn` get each snapshot drawn
+  const Q = {}, ticks = [], drawn = [];
+  const stateUrl = () => { const q = Object.keys(Q).filter(k => Q[k] != null)
+    .map(k => `${k}=${encodeURIComponent(Q[k])}`).join("&"); return q ? "state?" + q : "state"; };
+  let asked = 0, answered = 0;
+  // the next snapshot is not news (no tokens for what changed), nor is an answer already on its way
+  const forget = () => { prev = null; answered = asked + 1; };
+  const ask = async () => {                        // a poll, or at once (a scrub): a later answer wins
+    const n = ++asked;
     let lost = null;
     try {
-      const r = await fetch("state", {cache: "no-store"});
+      const r = await fetch(stateUrl(), {cache: "no-store"});
       if (!r.ok) throw new Error(r.statusText);
-      last = await r.json();
+      const snap = await r.json();
+      if (n < answered) return;
+      answered = n; last = snap;
       draw(last);
-    } catch (e) { lost = "lost the connection to the slitherflow server"; }
+      for (const f of drawn) f(last);
+    } catch (e) { if (n < answered) return; lost = "lost the connection to the slitherflow server"; }
     status(last, lost);
-    setTimeout(poll, 500);
   };
+  const poll = async () => { for (const f of ticks) f(); await ask(); setTimeout(poll, 500); };
+__REPLAY__
+__FILTER__
   poll();
 })();
 </script>
+"""
+
+# A replay (--replay): a bar under the map to play the log back, at a speed, or scrub through it. Built once the first
+# snapshot says it is a replay; part of LIVE_JS (uses its Q, ticks, drawn, ask, forget, clock, esc).
+REPLAY_JS = """
+  const REPLAY_CSS = `
+    #sf-timeline { display: flex; align-items: center; gap: 10px; padding: 6px 12px; font: 13px system-ui, sans-serif;
+                   background: var(--panel); color: var(--ink); border-top: 1px solid var(--edge); }
+    #sf-timeline input { flex: 1; min-width: 120px; accent-color: #16a34a; }
+    #sf-timeline .when { font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 15em; }
+    #sf-timeline button, #sf-timeline select { font: 13px system-ui, sans-serif; border: 1px solid var(--edge);
+      border-radius: 6px; background: var(--bg); color: var(--ink); padding: 2px 8px; cursor: pointer; }
+    #sf-timeline button { min-width: 34px; }
+    .sf-replay #panel-details { display: none; }
+    @media print { #sf-timeline { display: none; } }`;
+  const replayBar = end => {
+    document.head.append(Object.assign(document.createElement("style"), {textContent: REPLAY_CSS}));
+    document.body.classList.add("sf-replay");       // not <html>: the theme button sets its class
+    // the speeds offered, and one that plays the whole run in about a minute (the first choice)
+    const nice = x => { const p = 10 ** Math.floor(Math.log10(x)); return Math.round(x / p * 2) / 2 * p; };
+    const fit = end > 0 ? Math.max(1, nice(end / 60)) : 60, speeds = [...new Set([10, 60, 600, 3600, 36000, fit])]
+      .sort((a, b) => a - b), step = Math.max(1, Math.round(end / 500)), top = Math.ceil(end / step) * step;
+    const bar = document.createElement("div");
+    bar.id = "sf-timeline";
+    bar.innerHTML = `<button type="button" class="play"></button><input type="range" min="0" max="${top}"
+      step="${step}" value="0" aria-label="Time in the log"><span class="when"></span><select aria-label="Speed"
+      title="How fast the log plays: 60× is a minute of the run each second">${speeds.map(s => `<option value="${s}"${
+      s === fit ? " selected" : ""}>${s.toLocaleString("en")}×${s === fit ? " (all in a minute)" : ""}</option>`)
+      .join("")}</select>`;
+    document.getElementById("map").after(bar);
+    bar.addEventListener("keydown", e => e.stopPropagation());     // the arrow keys move the slider, not the map
+    const [button, slider, when, speed] = bar.children;
+    let playing = false, held = false, then = 0;
+    const play = on => {
+      playing = on && end > 0;
+      if (playing && Q.at >= end) { Q.at = 0; forget(); }        // at the end: from the start again
+      then = performance.now();
+      button.textContent = playing ? "❚❚" : "▶";
+      button.title = button.ariaLabel = playing ? "Pause" : "Play";
+    };
+    button.addEventListener("click", () => play(!playing));
+    ticks.push(() => {                             // playing: on by the time since the last poll, at the speed
+      const now = performance.now();
+      if (playing && !held) Q.at = Math.min(end, Q.at + (now - then) / 1000 * +speed.value);
+      then = now;
+      if (Q.at >= end && playing) play(false);
+    });
+    // a scrub forward by a small step is news, as playing is (tokens run); a jump, or back, is not
+    slider.addEventListener("input", () => {
+      const to = +slider.value, by = to - Q.at;
+      if (!(by > 0 && by <= Math.max(+speed.value, 2 * step))) forget();
+      Q.at = to;
+      ask();
+    });
+    slider.addEventListener("pointerdown", () => { held = true; });
+    addEventListener("pointerup", () => { held = false; });
+    const show = r => {
+      when.textContent = `${r.clock ? r.clock + " · " : ""}${clock(r.at)} in`;
+      if (!held && document.activeElement !== slider || playing) slider.value = r.at;
+    };
+    Q.at = 0;
+    play(true);
+    return show;
+  };
+  let replayShow = null;
+  drawn.push(snap => {
+    if (!snap.replay) return;
+    if (!replayShow) replayShow = replayBar(snap.replay.end);
+    replayShow(snap.replay);
+  });
+"""
+
+# Follow one wildcard value (a sample) through the map: a Filter tool in the run's box, a value with suggestions,
+# and /state asked with `w`. Part of LIVE_JS (uses its tool, box, Q, drawn, ask, forget, esc).
+FILTER_JS = """
+  const FILTER_CSS = `
+    #sf-run .filter { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--edge); font-size: 12px; }
+    #sf-run .filter[hidden] { display: none; }
+    #sf-run .filter .pick { display: flex; gap: 6px; }
+    #sf-run .filter input { flex: 1; min-width: 0; font: 12px system-ui, sans-serif; padding: 2px 6px;
+      border: 1px solid var(--edge); border-radius: 6px; background: var(--bg); color: var(--ink); }
+    #sf-run .filter button { font: 12px system-ui, sans-serif; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+      border: 1px solid var(--edge); background: var(--bg); color: var(--ink); }
+    #sf-run .filter p { margin: 4px 0 0; color: var(--muted); }
+    #sf-run .filter b { color: var(--ink); }`;
+  document.head.append(Object.assign(document.createElement("style"), {textContent: FILTER_CSS}));
+  const fRow = document.createElement("div");
+  fRow.className = "filter"; fRow.hidden = true;
+  fRow.innerHTML = `<div class="pick"><input list="sf-wild" placeholder="A sample, or another wildcard's value"
+    aria-label="Follow the jobs with this wildcard value" spellcheck="false"><button type="button">Clear</button></div>
+    <datalist id="sf-wild"></datalist><p></p>`;
+  box.querySelector(".tools").before(fRow);
+  fRow.addEventListener("keydown", e => e.stopPropagation());      // typing a value doesn't zoom or pan the map
+  const fInput = fRow.querySelector("input"), fList = fRow.querySelector("datalist"), fNote = fRow.querySelector("p");
+  const suggest = async () => {                     // the most common values, with how many jobs have each
+    try {
+      const r = await fetch("wildcards", {cache: "no-store"});
+      if (r.ok) fList.innerHTML = (await r.json()).values.map(([v, n]) =>
+        `<option value="${esc(v)}">${n} job${n === 1 ? "" : "s"}</option>`).join("");
+    } catch (e) {}
+  };
+  const filterTo = value => {
+    Q.w = value || null;
+    fButton.classList.toggle("on", !!Q.w);
+    fNote.textContent = Q.w ? "Looking…" : "";
+    forget();                                       // the counts change all at once: no tokens for that
+    ask();
+  };
+  const fButton = tool("sf-filter", "Filter", "Follow one sample (or other wildcard value) through the map", () => {
+    fRow.hidden = !fRow.hidden;
+    if (!fRow.hidden) { suggest(); fInput.focus(); }
+  });
+  fInput.addEventListener("focus", suggest);
+  fInput.addEventListener("change", () => filterTo(fInput.value.trim()));
+  fInput.addEventListener("keydown", e => { if (e.key === "Escape") { fInput.value = ""; filterTo(""); } });
+  fRow.querySelector("button").addEventListener("click", () => { fInput.value = ""; filterTo(""); });
+  drawn.push(snap => {
+    const f = snap.filter;
+    if (!f || f.value !== Q.w) return;              // an answer to an earlier question
+    const bits = [`${f.done} of ${f.jobs} job${f.jobs === 1 ? "" : "s"} seen so far done`];
+    if (f.running) bits.push(`${f.running} running`);
+    if (f.queued) bits.push(`${f.queued} queued`);
+    if (f.failed) bits.push(`${f.failed} failed`);
+    fNote.innerHTML = f.jobs ? `Following <b>${esc(f.value)}</b>: ${bits.join(" · ")}` :
+      `No jobs with <b>${esc(f.value)}</b> seen so far`;
+  });
 """

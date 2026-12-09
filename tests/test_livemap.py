@@ -131,7 +131,7 @@ def test_the_page_polls_state_and_keeps_the_plain_page(project):
     page = page.replace(LIVE_CSS, "", 1)
     head, _, tail = plain.rpartition("</body>")
     assert page.startswith(head) and page.endswith("</body>" + tail)
-    assert 'fetch("state"' in page
+    assert 'fetch(stateUrl()' in page and 'return q ? "state?" + q : "state"' in page
     assert "data-rule" in page
 
 

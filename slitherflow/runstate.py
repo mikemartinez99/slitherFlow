@@ -8,10 +8,17 @@
     s.group_rules()                             # {group: {rules}} learned so far, for the scheduler
     s.snapshot(now=time.time())                 # -> dict, see snapshot()
 """
+import re
 from datetime import timedelta
 from pathlib import PurePosixPath
 
 from .schedulers import read_job_name
+
+
+def read_wildcards(field):
+    """The values of a rule block's `wildcards: sample=A, chrom=1` field: {"A", "1"}. A comma only ends a value
+    where a name= follows, so a value with a comma (or an =) in it stays whole."""
+    return {part.partition("=")[2] for part in re.split(r", (?=\w+=)", field) if "=" in part} - {""}
 
 
 def _risk(j, mem_key="mem_req"):
@@ -60,6 +67,13 @@ class RunState:
         self.slurm_jobs = {}            # scheduler job id -> the latest squeue entry for it (kept once it has gone)
         self.at_once = {}               # rule -> most of its jobs seen running at once
         self.finish_times = []          # log time of each Finished line, for the whole run's estimate
+        # To follow one wildcard value (a sample) through the map: the jobs with each value, and retries by job
+        self.by_value = {}              # value -> {Snakemake job ids}
+        self.retries_of = {}            # Snakemake job id -> retries
+        self.named = set()              # jobs with a rule block's wildcards: their log folder's pieces don't count
+        self.from_folder = {}           # job -> the values taken from its log folder
+        self._values = (None, None)     # (`indexed` when made, the list of values)
+        self.indexed = 0                # changes to by_value: the list of values is made again after one
 
     def apply(self, events, received):
         for e in events:
@@ -121,6 +135,11 @@ class RunState:
         self.running.add(e["job"])
         r = self._record(e["job"])
         r.update(rule=e["rule"], started=self.last, finished=None, done=False)
+        named = read_wildcards(e.get("wildcards") or "")
+        if named:                                   # names, and whole values: better than a folder's pieces
+            self.named.add(e["job"])
+            self._index(e["job"], self.from_folder.pop(e["job"], ()), drop=True)
+            self._index(e["job"], named)
         local = sum(1 for j in self._local_running() if self.job_rule.get(j) == e["rule"])
         self.at_once[e["rule"]] = max(self.at_once.get(e["rule"], 0), local)
         self.failed.pop(e["job"], None)         # started again: not failed any more
@@ -135,6 +154,11 @@ class RunState:
         for part in PurePosixPath(e.get("log") or "").parts:     # .../rule_<rule>/[<wildcards>/]<id>.log
             if part.startswith("rule_") and r["rule"] is None:
                 r["rule"] = part[len("rule_"):]
+        parts = PurePosixPath(e.get("log") or "").parts       # .../rule_<rule>/<values joined by _>/<id>.log
+        if len(parts) >= 3 and parts[-3].startswith("rule_") and e["job"] not in self.named:
+            values = {parts[-2], *parts[-2].split("_")} - {""}     # no names here: the whole folder and each piece
+            self.from_folder.setdefault(e["job"], set()).update(values)
+            self._index(e["job"], values)
         folder = PurePosixPath(e.get("log") or "").parent.name
         if folder.startswith("group_"):
             group, rules, partial = read_job_name(folder, set(self.totals))
@@ -204,6 +228,7 @@ class RunState:
 
     def _retry(self, e, received):
         job = e["job"]
+        self.retries_of[job] = self.retries_of.get(job, 0) + (job in self.failed)
         if job in self.failed:
             rule = self.failed.pop(job)
             self.retried[rule] = self.retried.get(rule, 0) + 1
@@ -215,11 +240,59 @@ class RunState:
     def _end(self, e, received):
         self.ended = "stopped" if e.get("stopped") else "finished" if e["ok"] else "failed"
 
+    def _index(self, job, values, drop=False):
+        for v in values:
+            jobs = self.by_value.setdefault(v, set())
+            if drop:
+                jobs.discard(job)
+                if not jobs:
+                    del self.by_value[v]
+                self.indexed += 1
+            elif job not in jobs:
+                jobs.add(job)
+                self.indexed += 1
+
+    def jobs_with(self, value):
+        """The Snakemake job ids whose wildcards include `value`: a named wildcard's whole value, or from a
+        submission's log folder the whole folder name or one of its `_`-separated pieces."""
+        return self.by_value.get(value, set())
+
+    def wildcard_values(self, n=200):
+        """[[value, jobs]] for the `n` values with the most jobs, most first; kept until a job adds a value."""
+        if self._values[0] != self.indexed:
+            top = sorted(self.by_value.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:n]
+            self._values = (self.indexed, [[v, len(jobs)] for v, jobs in top])
+        return self._values[1]
+
+    def _filtered(self, value):
+        """Per-rule counts for the jobs with `value` only, as snapshot's "rules", and the sum of them: the jobs seen
+        so far, since the Job stats table has no counts by wildcard. Running and queued are squeue's for a job it
+        lists (by its latest attempt), else running is a job the log started."""
+        rules, sums = {}, {"value": value, "jobs": 0, "done": 0, "running": 0, "queued": 0, "failed": 0}
+        for job in self.jobs_with(value):
+            r = self.jobs.get(job, {})
+            rule = r.get("rule") or self.job_rule.get(job)
+            st = ("failed" if job in self.failed else "done" if r.get("done") else
+                  self.in_queue.get(self.external.get(job)) if self.queue is not None and job in self.external else
+                  "running" if job in self.running else None)
+            c = rules.setdefault(rule, {"total": 0, "done": 0, "running": 0, "queued": 0, "failed": 0, "retried": 0})
+            c["total"] += 1
+            c["retried"] += self.retries_of.get(job, 0)
+            sums["jobs"] += 1
+            if st:
+                c[st] += 1
+                sums[st] += 1
+        out = {}
+        for rule in self.map_rules:
+            out[rule] = rules.get(rule, {"total": 0, "done": 0, "running": 0, "queued": 0, "failed": 0, "retried": 0})
+            out[rule]["more"] = self.ended is None and out[rule]["total"] > 0
+        return out, sums
+
     def _total(self):
         """The run's jobs: the Job stats table's, or the latest steps line's once a checkpoint has added some."""
         return max(sum(self.totals.values()), self.steps_total)
 
-    def snapshot(self, now):
+    def snapshot(self, now, w=None):
         """{"rules": {rule: {total, done, running, queued, failed, retried, more}} for the rules on the map, then the
         run's total, grown, done, failed, retried, elapsed (seconds, None before any timestamp), ended (None, "finished",
         "failed" or "stopped"), slurm_run_id, queue_note, off_map (jobs of rules not on the map), and the whole
@@ -227,7 +300,8 @@ class RunState:
         the jobs running here, with submitted the jobs sent to a scheduler and not yet over (a group once).
         A checkpoint adds jobs after the Job stats table, which Snakemake prints once: the run's total is then the
         steps lines' (grown: how many were added), and a rule seen with more jobs than the table gave it has those
-        as its total, with `more` true until the run ends, since others may follow."""
+        as its total, with `more` true until the run ends, since others may follow. With `w`, a wildcard value,
+        "rules" counts only the jobs with that value (see _filtered), and "filter" sums them up."""
         failed_by_rule, running_by_rule = {}, {}
         for rule in self.failed.values():
             failed_by_rule[rule] = failed_by_rule.get(rule, 0) + 1
@@ -248,6 +322,8 @@ class RunState:
             seen = c["done"] + c["running"] + c["queued"] + c["failed"]
             c["more"] = seen > c["total"] and self.ended is None
             c["total"] = max(c["total"], seen)
+        if w is not None:
+            rules, picked = self._filtered(w)
         elapsed = None
         if self.first is not None:
             elapsed = (self.last - self.first).total_seconds()
@@ -258,7 +334,8 @@ class RunState:
                 "failed": len(self.failed), "retried": self.retried_total, "elapsed": elapsed,
                 "ended": self.ended, "slurm_run_id": self.slurm_run_id, "queue_note": self.queue_note,
                 "off_map": sum(n for r, n in self.totals.items() if r not in self.map_rules),
-                "groups": self._groups(), "eta": self._run_eta(now), **self._overall()}
+                "groups": self._groups(), "eta": self._run_eta(now), **self._overall(),
+                **({"filter": picked} if w is not None else {})}
 
     def _groups(self):
         """{group: {rules (sorted), partial, submitted, queued, running, finished, failed}}: a group's scheduler

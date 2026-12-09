@@ -182,7 +182,9 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=8000, help="port on localhost (default: 8000, or a free one)")
     p.add_argument("--no-browser", action="store_true", help="don't open a browser; just print the address")
 
-    p = sub.add_parser("live", help="follow a Snakemake run on the map, in your browser")
+    p = sub.add_parser("live", help="follow a Snakemake run on the map, in your browser",
+                       description="Follow a Snakemake run on the map, in your browser. On the page, Filter (in the "
+                                   "run's box) follows one sample or other wildcard value through the map.")
     p.add_argument("spec", help="YAML spec")
     p.add_argument("--project", metavar="DIR",
                    help="the Snakemake project to take rule code from (default: the spec's folder)")
@@ -194,6 +196,9 @@ def main(argv=None):
                         "if the log is from a SLURM run (default: auto)")
     p.add_argument("--queue-interval", type=int, default=20, metavar="SECONDS",
                    help="seconds between squeue calls; values below 15 are raised to 15 (default: 20)")
+    p.add_argument("--replay", action="store_true",
+                   help="read the log once and play the run back on a timeline, instead of following it "
+                        "(no squeue: queued jobs can't be shown)")
     palette_opt(p)
     theme_opt(p, "auto; the page has a button to switch")
     orientation_opt(p)
@@ -206,7 +211,7 @@ def main(argv=None):
             sys.exit("give --log (a log file, 'latest', or ssh://host/path)")
         serve_live(spec=a.spec, project=a.project, log=a.log, scheduler=a.scheduler,
                    queue_interval=a.queue_interval, palette=a.palette, theme=a.theme,
-                   orientation=a.orientation, port=a.port, open_browser=not a.no_browser)
+                   orientation=a.orientation, port=a.port, open_browser=not a.no_browser, replay=a.replay)
         return
     if a.cmd == "render":
         if a.project and not (a.html or (a.output or "").lower().endswith(".html")):

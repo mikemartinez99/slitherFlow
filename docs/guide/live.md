@@ -74,11 +74,31 @@ The tab's title shows how far the run is, for example `38% · My pipeline`. It g
 
 ## Following the action
 
-On a big map, zoom in until the labels are readable and click **Follow**, at the foot of the box. After each update the view then glides to the stations with jobs running or failed (or queued, when nothing is running), keeping your zoom; it moves only once their centre has left the middle of the view. With "reduce motion" set on your computer it jumps instead of gliding. Moving the map yourself (a click or drag on it, scrolling, or the arrow, zoom and `0` keys) turns Follow off; the **+**, **−** and **Fit** buttons don't, so you can change the zoom while following. Follow starts off each time the page is opened.
+On a big map, zoom in until the labels are readable and click **Follow**, at the foot of the box. After each update the view then glides to the stations with jobs running (or queued, when nothing is running), keeping your zoom; it moves only once their centre has left the middle of the view. With "reduce motion" set on your computer it jumps instead of gliding. Moving the map yourself (a click or drag on it, scrolling, or the arrow, zoom and `0` keys) turns Follow off; the **+**, **−** and **Fit** buttons don't, so you can change the zoom while following. Follow starts off each time the page is opened.
 
 ## Saving a snapshot
 
 **Save**, at the foot of the box, downloads the page as it is at that moment, as `slitherflow-snapshot-<date>-<time>.html`. It opens in any browser with no slitherflow running, so you can keep it or send it to someone: the map, the box and the stations' counts and code are there as they were, and the box says when the snapshot was taken. It doesn't follow the run, and it has no **Details** (that needs the server) and none of the box's buttons.
+
+## Follow one sample
+
+**Filter**, at the foot of the box, follows one sample (or any other wildcard value) through the map. Type a value, or pick one of the suggestions (the 200 values with the most jobs, with their counts), and press Enter. Each station then counts only the jobs with that value, a station with none is faded, and the box sums them up; **Clear** (or Esc in the value) goes back to the whole run. It works in a replay too.
+
+The values come from the log. A `rule` block's `wildcards:` line gives each job's values (`sample=A, chrom=1`), and a value matches only as a whole: `A` matches `sample=A`, not `sample=A_1`. A SLURM run whose log has no rule blocks names each job's log folder after its wildcard values, joined by `_` (`slurm_logs/rule_align/A_1/…`), without their names; there `A_1`, `A` and `1` all match. Jobs that run inside a group job have no line of their own in such a log, so the filter can't see them.
+
+Snakemake's Job stats table doesn't count jobs by wildcard, so a station's counts are the jobs seen so far with that value, not how many there will be: a panel says so, and its total reads "at least" until the run ends. With `squeue`, running and queued are its word for each job it lists; otherwise a job is running from its rule block.
+
+## Replay a run
+
+```shell
+slitherflow live my-pipeline_subway.yaml --log latest --replay
+```
+
+`--replay` reads the log once, as it is now, and plays the run back instead of following it. It works with a log file, `latest` and `ssh://`, on a finished run or one still going (the replay stops at the last line written). A bar under the map has play and pause, a slider over the run's log time, the time as the log wrote it with how far into the run that is ("Fri 4 Dec 12:03:40 · 1:12:03 in"), and a speed: the first choice plays the whole run in about a minute. Drag the slider, or use the arrow keys on it, to go to any time. Dots run along the lines while it plays or when you step forward a little; a jump, or going back, just redraws the map.
+
+The box says it is a replay; its time and estimate are the log's, as they stood at that point. Nothing asks `squeue` in a replay (there is no record of the queue's past), so nothing shows as queued: a job runs from the log's `rule` block to its end, and on a SLURM run whose log has no rule blocks the box counts jobs submitted and not yet finished, as live does without `squeue`. There is no Details either, since it asks the cluster about jobs as they are now.
+
+Moving about a long log is quick: the replay keeps the run's state every so often through the log and starts from the nearest one. On a made-up log of 80,000 jobs (15 MB), reading it took about 9 seconds and the saved states about 200 MB of memory; a jump took about a tenth of a second. With 10,000 jobs, a jump took about 13 milliseconds. Dots run for a step of at most 40 finished jobs, so on a big run played in a minute they only show at a slower speed.
 
 ## Following a controller job's log
 
@@ -91,6 +111,7 @@ If you run Snakemake itself as a cluster job, give `--log` the console log of th
 - **Jobs of rules that aren't on the map.** They count in the totals, and the box says how many there are, but nothing is drawn for them.
 - **Schedulers other than SLURM.** Without one, the box counts submitted jobs, not queued and running ones.
 - **A second run.** Start the command again for a new run.
+- **The queue's past, in a replay.** `--replay` can't show which jobs were queued, nor Details.
 
 A job that Snakemake retries (`--retries`) isn't a failure: its station stays amber and the box counts it as retried.
 
