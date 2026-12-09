@@ -195,7 +195,7 @@ def main(argv=None):
     p.add_argument("--queue-interval", type=int, default=20, metavar="SECONDS",
                    help="seconds between squeue calls; values below 15 are raised to 15 (default: 20)")
     palette_opt(p)
-    theme_opt(p)
+    theme_opt(p, "auto; the page has a button to switch")
     orientation_opt(p)
     p.add_argument("--port", type=int, default=8000, help="port on localhost (default: 8000, or a free one)")
     p.add_argument("--no-browser", action="store_true", help="don't open a browser; just print the address")
