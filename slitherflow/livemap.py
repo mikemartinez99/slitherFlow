@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlparse
 from .follow import TIMEOUT, open_log
 from .interactive import match_rules, rule_sources
 from .maps import draw, load_spec
+from .style import THEME_ROLES, THEMES
 from .runlog import LogReader
 from .runstate import RunState
 from .schedulers import FAILURES, Slurm, _why, make_scheduler
@@ -304,11 +305,12 @@ def _serve_live(spec, project, log, scheduler, queue_interval, palette, theme, o
         sys.exit(f"project directory not found: {project}")
     spec = load_spec(spec)
     spec.pop("footnote", None)          # written for the static map; the live page's own hint says what to do
-    m = draw(spec, palette=palette, theme=theme, orientation=orientation)
+    first = start_theme(spec, theme)
+    m = draw(spec, palette=palette, theme="auto", orientation=orientation)     # in both themes: the page can switch
     sources = rule_sources(project)
     rules = station_rules(m, sources)
     geo = geometry(m, sources)
-    page = live_page(m, project, sources, geo)
+    page = live_page(m, project, sources, geo, first)
     source = open_log(log, project)
     try:
         run = LiveRun(source, RunState(set(rules)), scheduler, set(rules), queue_interval)
@@ -329,9 +331,15 @@ def _serve_live(spec, project, log, scheduler, queue_interval, palette, theme, o
         source.close()
 
 
-def live_page(m, project, sources, geo):
+def start_theme(spec, theme):
+    """The theme the live page opens in: `--theme`, else the spec's `theme:`, else the viewer's own setting."""
+    return theme or spec.get("theme") or "auto"
+
+
+def live_page(m, project, sources, geo, theme=None):
     """The `--html` page for map `m`, with a hover area for every station, the live styles in <head> and the live
-    layer before </body>."""
+    layer before </body>. A map drawn with `theme: auto` gets a button to switch between light and dark, and opens
+    in `theme` ("light", "dark", or the viewer's own setting)."""
     html = m.html(project, sources, every_station=True)     # a station with no code still shows its jobs
     data = json.dumps(geo).replace("<", "\\u003c")    # no "</script>" or "<!--" for the HTML parser to see
     extra = LIVE_BOX + LIVE_JS.replace("__COUNTS__", COUNTS_JS.strip()).replace("__DETAILS__", DETAILS_JS.strip()).replace("__LABELS__", LABELS_JS.strip()).replace("__GEO__", data)
@@ -340,10 +348,28 @@ def live_page(m, project, sources, geo):
             raise RuntimeError(f"the --html page has changed: update LIVE_WORDING's {was[:40]!r}")
         html = html.replace(was, now)
     top, _, rest = html.partition("</head>")         # styled before the page's own script places a linked panel
-    html = top + LIVE_CSS + "</head>" + rest
+    switch = ""
+    if m.canvas.auto_dark:
+        # the map's own stylesheet follows the system; these follow the page's choice, and outrank it
+        rules = " ".join(f":root.{t} .fill-{r} {{ fill: {THEMES[t][r]} }} :root.{t} .stroke-{r} {{ stroke: {THEMES[t][r]} }}"
+                         for t in ("light", "dark") for r in THEME_ROLES)
+        first = theme if theme in ("light", "dark") else ""
+        switch = (f"<style>{rules}</style>\n<script>try {{ document.documentElement.className = "
+                  f'sessionStorage.getItem("sf-theme") || "{first}"; }} catch (e) {{}}</script>\n')
+        for was, now in ((LIVE_HELP + "</dl>", LIVE_HELP + THEME_HELP + "</dl>"),
+                         ('aria-controls="help">?</button>\n', 'aria-controls="help">?</button>\n' + THEME_BUTTON)):
+            if rest.count(was) != 1:
+                raise RuntimeError(f"the --html page has changed: update live_page's {was[-40:]!r}")
+            rest = rest.replace(was, now)
+    html = top + LIVE_CSS + switch + "</head>" + rest
     head, _, tail = html.rpartition("</body>")
     return head + extra + "</body>" + tail
 
+
+THEME_HELP = """  <dt>Light or dark</dt><dd>The half-moon button switches the page between them, for this tab</dd>
+"""
+THEME_BUTTON = """  <button type="button" id="sf-theme" title="Light or dark" aria-label="Switch between light and dark">&#9680;</button>
+"""
 
 # What a station's counts mean, added to the `?` help
 LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued</b>: waiting in the cluster's queue.
@@ -419,6 +445,7 @@ LIVE_CSS = """
   #sf-side { position: fixed; top: 12px; right: 12px; z-index: 5; display: flex; flex-direction: column;
              align-items: flex-end; gap: 8px; }
   #zoom { position: static; }
+  :root.light #map, :root.dark #map { background: var(--bg) !important; }   /* the page's choice, not the system's */
   #sf-run { font: 13px system-ui, sans-serif;
             background: var(--panel); color: var(--ink); border: 1px solid var(--edge); border-radius: 8px;
             padding: 8px 12px; min-width: 260px; max-width: 420px; }
@@ -602,6 +629,14 @@ __LABELS__
   };
   halo();
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", halo);
+  const themeButton = document.getElementById("sf-theme");      // there when the map is drawn in both themes
+  if (themeButton) themeButton.addEventListener("click", () => {
+    const root = document.documentElement, dark = root.className ? root.className === "dark"
+      : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.className = dark ? "light" : "dark";
+    try { sessionStorage.setItem("sf-theme", root.className); } catch (e) {}
+    halo();
+  });
   // a label close enough to its station that its halo would cut into the ring moves away, with the rest of its
   // label (the name and tool lines), just far enough to clear it
   const CLEAR = 9;                                 // ring: 6 outside the station; halo: 2.5 round the letters

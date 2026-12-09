@@ -119,10 +119,10 @@ def main(argv=None):
                        help=f"line colours: {', '.join(PALETTES)} (default: the spec's `palette:`, else "
                             f"{DEFAULT_PALETTE})")
 
-    def theme_opt(p):
+    def theme_opt(p, default=DEFAULT_THEME):
         p.add_argument("--theme", choices=THEME_CHOICES, metavar="THEME",
                        help=f"{', '.join(THEME_CHOICES)}: auto follows the viewer's light/dark setting (SVG only; "
-                            f"PNG and PDF come out light) (default: the spec's `theme:`, else {DEFAULT_THEME})")
+                            f"PNG and PDF come out light) (default: the spec's `theme:`, else {default})")
 
     def orientation_opt(p):
         p.add_argument("--portrait", dest="orientation", action="store_const", const="portrait",

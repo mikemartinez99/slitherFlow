@@ -16,6 +16,8 @@ If your run uses [job groups](https://snakemake.readthedocs.io/en/stable/executi
 
 On a big map shown whole, the labels can be too small to read. The labels of stations with jobs running, queued or failed are then enlarged and the rest fade; point at any station to enlarge its label, or zoom in to read them all. Where two enlarged labels would overlap, the more urgent one (failed, then running, then queued) is enlarged. If your system asks for reduced motion, nothing pulses.
 
+The page opens in light or dark to match your system, unless the spec has a `theme:` or you pass `--theme light` or `--theme dark`. The half-moon button beside `?` switches between the two; the choice lasts for that browser tab.
+
 You need a spec first, as for any map (see the [quick start](../quickstart.md)), and a Snakemake run to follow: start it, then start `live` on its log. `live` only watches: it never changes your pipeline, installs anything on the cluster, or needs a flag added to your Snakemake command.
 
 ## Follow a run on this computer

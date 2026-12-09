@@ -589,3 +589,23 @@ def test_running_stations_glow_on_the_live_page_only(project):
     assert ".glow.running" in page and "sfPick" in page
     assert re.search(r"prefers-reduced-motion: reduce\)\s*{[^}]*\.glow\.running[^}]*animation: none", page)
     assert ".glow.running" not in m.html(project, sources) and "sfPick" not in m.html(project, sources)
+
+
+def test_live_follows_the_viewers_setting_unless_told_a_theme():
+    from slitherflow.livemap import start_theme
+    assert start_theme({}, None) == "auto"
+    assert start_theme({"theme": "dark"}, None) == "dark"
+    assert start_theme({"theme": "dark"}, "light") == "light"
+
+
+def test_the_live_page_can_switch_between_light_and_dark(project):
+    sources = rule_sources(project)
+    m = slitherflow.draw(SPEC_WITH_RULE_KEYS, theme="auto")
+    page = live_page(m, project, sources, geometry(m, sources), theme="dark")
+    assert 'id="sf-theme"' in page and "Light or dark" in page
+    assert ':root.dark .fill-ink { fill: #e6edf3 }' in page and ':root.light .fill-ink { fill: #1f2328 }' in page
+    assert 'sessionStorage.getItem("sf-theme") || "dark"' in page
+    assert page.index('sessionStorage.getItem("sf-theme")') < page.index("</head>")    # before anything is painted
+    fixed = slitherflow.draw(SPEC_WITH_RULE_KEYS)       # a map in fixed colours can't switch: no button
+    assert 'id="sf-theme"' not in live_page(fixed, project, sources, geometry(fixed, sources))
+    assert "sf-theme" not in m.html(project, sources)
