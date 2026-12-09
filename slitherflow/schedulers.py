@@ -96,6 +96,32 @@ CHUNK = 200
 STAT_MAX = 50                   # sstat asks each job's node: only the running jobs nearest their limit
 
 
+def read_benchmarks(run, files):
+    """[{elapsed, max_rss (bytes), cpu_time} or None] for Snakemake benchmark files (`files`: already quoted for the
+    shell), read in one command: each file's header and last row (a repeated benchmark's last run). Columns are
+    found by name, since newer Snakemake adds some; NA, or a file that isn't there, gives None."""
+    if not files:
+        return []
+    text = run('for f in %s; do echo "#sf"; head -n 1 "$f" 2>/dev/null; tail -n 1 "$f" 2>/dev/null; done; true'
+               % " ".join(files))
+    blocks = text.split("#sf\n")[1:]
+    out = []
+    for i in range(len(files)):
+        lines = blocks[i].splitlines() if i < len(blocks) else []
+        row = dict(zip(lines[0].split("\t"), lines[1].split("\t"))) if len(lines) >= 2 else {}
+
+        def num(key):
+            try:
+                return float(row[key])
+            except (KeyError, ValueError):               # NA, a missing column, or the header twice
+                return None
+        rss = num("max_rss")
+        u = {"elapsed": num("s"), "max_rss": int(rss * _UNITS["M"]) if rss is not None else None,
+             "cpu_time": num("cpu_time")}
+        out.append(u if row else None)
+    return out
+
+
 def _fold_sacct(text, out):
     """Fold sacct's job and step rows into {job id: {...}}: the job row's state, times and request; the largest
     MaxRSS of any step; TotalCPU summed over steps other than .extern (else the job row's)."""

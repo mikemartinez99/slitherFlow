@@ -752,3 +752,477 @@ def test_save_is_on_the_live_page_only(project):
     page = live_page(m, project, sources, geometry(m, sources))
     assert 'tool("sf-save", "Save"' in page and "<dt>Save</dt>" in page and "sfFrozen" in page
     assert "sf-save" not in m.html(project, sources) and "sfFrozen" not in m.html(project, sources)
+
+
+# ---- Why did it fail? a job's log ------------------------------------------------------------------------------
+ODD = "logs/it's $(touch pwned); x.log"
+JOBLOG_LOG = DETAILS_LOG.replace("(log: .snakemake/slurm_logs/rule_align/600.log)", f"(log: {ODD})")
+
+
+def _joblog_run(tmp_path, run_cmd=None):
+    run, calls = _details_run(tmp_path, log=JOBLOG_LOG, run_cmd=run_cmd)
+    if run_cmd is None:                                  # the real shell, to show the path is quoted
+        real = LocalLog(tmp_path / "run.log").run
+        run.source.run = lambda cmd: calls.append(cmd) or (real(cmd) if "tail" in cmd else "")
+    return run, calls
+
+
+def test_a_jobs_log_is_read_with_tail_from_the_path_the_log_named(tmp_path):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / ODD).write_text("".join(f"line {i}\n" for i in range(200)))
+    run, calls = _joblog_run(tmp_path)
+    got = run.joblog("600")
+    assert got["path"] == ODD and got["note"] is None
+    assert got["text"].splitlines() == [f"line {i}" for i in range(120, 200)]          # the last 80 lines
+    assert not (tmp_path / "pwned").exists() and len(calls) == 1 and calls[0].count("tail") == 2
+    assert run.joblog("1") == got                        # by Snakemake's job id too
+
+
+def test_a_jobs_log_is_cut_to_16_kb(tmp_path):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / ODD).write_text("".join("x" * 1000 + "\n" for _ in range(80)))
+    got = _joblog_run(tmp_path)[0].joblog("600")
+    assert len(got["text"].encode()) <= 16384 and "16 KB" in got["note"]
+
+
+def test_a_missing_job_log_is_a_note(tmp_path):
+    got = _joblog_run(tmp_path)[0].joblog("600")
+    assert got["text"] == "" and "not there" in got["note"]
+
+
+def test_an_unknown_job_is_404_and_runs_nothing(tmp_path):
+    run, calls = _joblog_run(tmp_path)
+    assert run.joblog("999") is None and run.joblog("600; rm -rf /") is None
+    srv, url = _serve(run)
+    try:
+        for q in ("id=999", "id=", "", "id=%2Fetc%2Fpasswd"):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(url + "/joblog?" + q)
+            assert e.value.code == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert calls == []
+
+
+def test_a_hanging_tail_does_not_hold_up_state(tmp_path):
+    started, release = threading.Event(), threading.Event()
+
+    def hang(cmd):
+        if "tail" in cmd:
+            started.set()
+            release.wait(10)
+        return ""
+    run, _ = _joblog_run(tmp_path, run_cmd=hang)
+    srv, url = _serve(run)
+    t = threading.Thread(target=lambda: urllib.request.urlopen(url + "/joblog?id=600").read(), daemon=True)
+    try:
+        t.start()
+        assert started.wait(5)
+        t0 = time.time()
+        json.load(urllib.request.urlopen(url + "/state"))
+        json.load(urllib.request.urlopen(url + "/details?rule=align"))
+        assert time.time() - t0 < 1
+    finally:
+        release.set()
+        t.join(5)
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_joblog_over_http(tmp_path):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / ODD).write_text("Traceback <module>\nMemoryError\n")
+    run, calls = _joblog_run(tmp_path)
+    srv, url = _serve(run)
+    try:
+        for _ in range(2):                               # /state and the queue never read a job's log
+            json.load(urllib.request.urlopen(url + "/state"))
+            run.poll_queue()
+        assert not any("tail" in c for c in calls)
+        got = json.load(urllib.request.urlopen(url + "/joblog?id=600"))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert got == {"path": ODD, "text": "Traceback <module>\nMemoryError\n", "note": None}
+
+
+REAL_ESC = """const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));\n"""
+
+
+def _node_esc(tmp_path, js):
+    """As _node, with the page's own esc(), to check what reaches the page is escaped."""
+    from slitherflow.livemap import DETAILS_JS
+    (tmp_path / "e.js").write_text(REAL_ESC + DETAILS_JS + js, encoding="utf-8")
+    out = subprocess.run(["node", str(tmp_path / "e.js")], capture_output=True, text=True, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    return out.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_failed_row_has_a_log_button_and_the_log_shows_under_the_table(tmp_path):
+    html = _node_esc(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false));")
+    assert html.count('class="log"') == 1 and 'data-id="7000100">Log</button>' in html and "<pre>" not in html
+    log = {"id": "7000100", "path": "logs/<a>.log", "text": "File \"<module>\"\nMemoryError\n", "note": None}
+    html = _node_esc(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false, {json.dumps(log)}));")
+    assert 'data-id="7000100">Hide log</button>' in html
+    tail = html.split("</table>")[-1]
+    assert "<pre>File &quot;&lt;module&gt;&quot;\nMemoryError\n</pre>" in tail and "logs/&lt;a&gt;.log" in tail
+    reading = {"id": "7000100"}
+    html = _node_esc(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false, {json.dumps(reading)}));")
+    assert "Reading" in html and "<pre>" not in html
+    gone = {"id": "7000100", "path": "x.log", "text": "", "note": "the log file is not there (yet)"}
+    html = _node_esc(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false, {json.dumps(gone)}));")
+    assert "not there (yet)" in html and "<pre>" not in html
+
+
+def test_the_log_in_details_does_not_count_as_the_rules_code(project):
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    assert "#panel:not(:has(pre))" not in page and "#panel:not(:has(#panel-body pre))" in page
+    assert "joblog?id=" in page
+
+
+# ---- benchmark files on a run without SLURM -------------------------------------------------------------------
+BENCH_HEAD = "s\th:m:s\tmax_rss\tmax_vms\tmax_uss\tmax_pss\tio_in\tio_out\tmean_load\tcpu_time\n"
+
+
+def _bench_log(n, name=lambda i: f"benchmarks/it's {i}.tsv"):
+    out = "Job stats:\njob      count\n-----  -------\nplots  %d\ntotal  %d\n\n" % (n, n)
+    for i in range(n):
+        out += (f"[Fri Dec  4 12:{i // 60:02d}:{i % 60:02d} 2026]\nrule plots:\n    output: p{i}.pdf\n    jobid: {i}\n"
+                f"    benchmark: {name(i)}\n\n[Fri Dec  4 12:{i // 60:02d}:{i % 60:02d} 2026]\n"
+                f"Finished jobid: {i} (Rule: plots)\n")
+    return out
+
+
+def _bench_run(tmp_path, n, real=True, files=True):
+    (tmp_path / "benchmarks").mkdir(exist_ok=True)
+    for i in range(n if files else 0):
+        (tmp_path / f"benchmarks/it's {i}.tsv").write_text(BENCH_HEAD + f"{10 + i}\t0:00:10\t{100 * (i + 1)}\t1\t1\t1\t0\t0\t50\t{5 + i}\n")
+    p = tmp_path / "run.log"
+    p.write_text(_bench_log(n))
+    source, calls = LocalLog(p), []
+    shell = source.run
+    source.run = lambda cmd: calls.append(cmd) or (shell(cmd) if real else "")
+    run = LiveRun(source, RunState({"plots"}), "none", {"plots"})
+    run.step(time.time())
+    return run, calls
+
+
+def test_a_local_run_reads_benchmark_files_on_asking(tmp_path):
+    run, calls = _bench_run(tmp_path, 3)
+    assert run.details("plots", usage=False)["fetched"] is None and calls == []
+    d = run.details("plots", usage=True)
+    assert len(calls) == 1 and d["note"] is None and d["fetched"]
+    row = next(j for j in d["jobs"] if j["id"] == "2")
+    assert (row["elapsed"], row["max_rss"], row["cpu_time"]) == (12.0, 300 << 20, 7.0) and d["peak"] == 300 << 20
+    run.details("plots", usage=True)                     # kept a minute
+    assert len(calls) == 1
+
+
+def test_a_missing_benchmark_file_leaves_its_row_alone(tmp_path):
+    run, calls = _bench_run(tmp_path, 2, files=False)
+    d = run.details("plots", usage=True)
+    assert len(calls) == 1 and all(j["max_rss"] is None for j in d["jobs"]) and d["note"] is None
+
+
+def test_at_most_200_benchmark_files_in_one_command(tmp_path):
+    run, calls = _bench_run(tmp_path, 230, real=False, files=False)
+    d = run.details("plots", usage=True)
+    assert len(calls) == 1 and calls[0].count(".tsv") == 200 and d["more"] == 30
+    assert "benchmarks/it'\"'\"'s 229.tsv" in calls[0] and "it'\"'\"'s 29.tsv" not in calls[0]   # the latest 200
+
+
+def test_a_rule_without_benchmarks_says_what_would_give_its_use(tmp_path):
+    run, calls = _details_run(tmp_path, kind="none", log=LOCAL_RUN)
+    d = run.details("download", usage=True)
+    assert "needs SLURM" in d["note"] and "benchmark" in d["note"] and calls == []
+
+
+def test_state_and_the_queue_never_read_benchmarks(tmp_path):
+    run, calls = _bench_run(tmp_path, 3)
+    srv, url = _serve(run)
+    try:
+        for _ in range(2):
+            json.load(urllib.request.urlopen(url + "/state"))
+            run.poll_queue()
+            json.load(urllib.request.urlopen(url + "/details?rule=plots"))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert calls == []
+
+
+# ---- where the time goes ---------------------------------------------------------------------------------------
+def test_the_queue_thread_reads_the_log_and_times_the_waits(tmp_path):
+    answers = iter(["", "600|PENDING|1|4G|1:00:00|0:00|Priority|rule_align\n",
+                    "600|RUNNING|1|4G|1:00:00|0:00|None|rule_align\n"])
+    p = tmp_path / "run.log"
+    p.write_text(DETAILS_LOG.split("Job 1 has")[0])
+    source, calls = LocalLog(p), []
+    source.run = lambda cmd: calls.append(cmd) or next(answers, "")
+    run = LiveRun(source, RunState({"align"}), "slurm", {"align"})
+    run.step(time.time())
+    run.poll_queue()                                     # watching from here
+    with open(p, "a") as f:
+        f.write(DETAILS_LOG.split("\n\n", 1)[1].split("\n")[0] + "\n")      # job 1 (600) is submitted
+    run.poll_queue()                                     # no /state asked meanwhile: the poll reads the log itself
+    assert run.snapshot()["queued_why"] == [["Priority", 1]]
+    run.poll_queue()
+    assert "600" in run.state.waits and run.state.waits["600"] < 5
+    assert all(c.startswith("squeue") for c in calls)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_boxs_line_sums_the_queues_reasons(tmp_path):
+    js = ("process.stdout.write([sfWhy(42, [['Priority', 30], ['Resources', 12]]), sfWhy(0, []), "
+          "sfWhy(9, [['a', 4], ['b', 2], ['c', 1], ['d', 1], ['e', 1]])].join('|'));")
+    assert _node(tmp_path, js) == "42 queued: 30 Priority, 12 Resources||9 queued: 4 a, 2 b, 1 c, 2 other"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_details_say_how_long_the_jobs_waited(tmp_path):
+    d = dict(CANNED, waited={"typical": 20, "longest": 5400, "n": 12})
+    html = _node(tmp_path, f"process.stdout.write(sfDetails({json.dumps(d)}, false));")
+    assert "<th>Waited</th><td>typical under 1 min · longest 1:30:00 <small>(12 jobs timed)</small>" in html
+    assert "Waited" not in _node(tmp_path, f"process.stdout.write(sfDetails({json.dumps(CANNED)}, false));")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_time_scale_runs_from_calm_to_hot(tmp_path):
+    out = json.loads(_node(tmp_path, "process.stdout.write(JSON.stringify([sfShare({wait: 0, run: 100}), "
+                                     "sfShare({wait: 300, run: 100}), sfShare({wait: 5, run: null}), sfShare(undefined), "
+                                     "[0, 0.19, 0.5, 0.99, 1, 2].map(x => sfHeat(x, false)), sfHeat(0, true), sfHeat(1, true)]));"))
+    assert out[:4] == [0, 0.75, None, None]
+    assert out[4] == ["#86b6ef", "#86b6ef", "#2a78d6", "#104281", "#104281", "#104281"]     # light: deeper is hotter
+    assert out[5:] == ["#184f95", "#9ec5f4"]                                                 # dark: brighter is hotter
+
+
+def test_a_local_log_empty_at_first_has_its_waits_timed_from_the_start(tmp_path):
+    p = tmp_path / "run.log"
+    p.write_text("")
+    run = LiveRun(LocalLog(p), RunState({"align"}), "slurm", {"align"})
+    run.step(1000.0)
+    p.write_text(DETAILS_LOG)
+    run.step(1010.0)
+    assert run.state.watching == 1000.0 and run.state.sub_at["600"] == 1010.0
+
+
+# ---- the tuning report -------------------------------------------------------------------------------------------
+def _many_rules_log(rules=10, each=40):
+    out = "SLURM run ID: 0b1c2d3e-0000-4000-8000-00000000abcd\nJob stats:\njob      count\n-----  -------\n"
+    out += "".join(f"r{k}  {each}\n" for k in range(rules)) + f"total  {rules * each}\n\n"
+    n = 0
+    for k in range(rules):
+        for i in range(each):
+            n += 1
+            out += (f"Job {n} has been submitted with SLURM jobid {8000 + n} (log: .snakemake/slurm_logs/rule_r{k}/"
+                    f"{8000 + n}.log).\n[Fri Dec  4 12:00:{n % 60:02d} 2026]\nFinished jobid: {n} (Rule: r{k})\n")
+    return out
+
+
+def _fake_sacct(cmd):
+    if not cmd.startswith("sacct"):
+        return ""
+    ids = cmd.split(" -j ")[1].split()[0].split(",")
+    return "".join(f"{i}|COMPLETED|00:10:00|01:00:00|4|16G||\n{i}.batch|COMPLETED|00:10:00||4||2G|00:20:00\n"
+                   for i in ids)
+
+
+def test_tuning_samples_30_jobs_a_rule_through_sacct_in_chunks_and_keeps_it(tmp_path):
+    run, calls = _details_run(tmp_path, log=_many_rules_log(), run_cmd=_fake_sacct)
+    t = run.tuning()
+    sacct = [c for c in calls if c.startswith("sacct")]
+    assert [len(c.split(" -j ")[1].split()[0].split(",")) for c in sacct] == [200, 100]
+    assert len(t["rows"]) == 10 and all(r["sampled"] == 30 and r["done"] == 40 for r in t["rows"])
+    r0 = t["rows"][0]
+    assert (r0["peak"], r0["mem_mb"], r0["runtime"], r0["flag"], r0["cpu_eff"]) == (2 << 30, 6144, 20, "over", 0.5)
+    assert run.tuning() is t and len(calls) == 2                        # kept 5 minutes
+
+
+def test_two_tuning_requests_share_one_computation(tmp_path):
+    gate = threading.Event()
+
+    def slow(cmd):
+        gate.wait(5)
+        return _fake_sacct(cmd)
+    run, calls = _details_run(tmp_path, log=_many_rules_log(2, 5), run_cmd=slow)
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(run.tuning())) for _ in range(3)]
+    for t in ts:
+        t.start()
+    time.sleep(0.2)
+    gate.set()
+    for t in ts:
+        t.join(5)
+    assert len(out) == 3 and sum(c.startswith("sacct") for c in calls) == 1
+
+
+def test_a_hanging_tuning_does_not_hold_up_state_and_state_never_starts_it(tmp_path):
+    started, release = threading.Event(), threading.Event()
+
+    def hang(cmd):
+        if cmd.startswith("sacct"):
+            started.set()
+            release.wait(10)
+        return _fake_sacct(cmd)
+    run, calls = _details_run(tmp_path, log=_many_rules_log(2, 5), run_cmd=hang)
+    srv, url = _serve(run)
+    for _ in range(2):
+        json.load(urllib.request.urlopen(url + "/state"))
+        run.poll_queue()
+    assert all(c.startswith("squeue") for c in calls)
+    t = threading.Thread(target=lambda: urllib.request.urlopen(url + "/tuning").read(), daemon=True)
+    try:
+        t.start()
+        assert started.wait(5)
+        t0 = time.time()
+        json.load(urllib.request.urlopen(url + "/state"))
+        assert time.time() - t0 < 1
+    finally:
+        release.set()
+        t.join(5)
+    try:
+        got = json.load(urllib.request.urlopen(url + "/tuning"))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert got["slurm"] and got["per_rule"] == 30 and [r["rule"] for r in got["rows"]] == ["r0", "r1"]
+
+
+def test_a_failed_sacct_gives_a_tuning_note_and_is_not_kept(tmp_path):
+    def boom(cmd):
+        if cmd.startswith("sacct"):
+            raise subprocess.CalledProcessError(1, cmd, stderr=b"sacct: error: slurmdbd down")
+        return ""
+    run, calls = _details_run(tmp_path, log=_many_rules_log(1, 3), run_cmd=boom)
+    assert run.tuning()["note"].startswith("could not read job details") and run.tuning()["rows"] == []
+    assert sum(c.startswith("sacct") for c in calls) == 2
+
+
+def test_tuning_on_a_local_run_uses_the_log_and_benchmark_files(tmp_path):
+    run, calls = _bench_run(tmp_path, 3)
+    t = run.tuning()
+    assert len(calls) == 1 and not t["slurm"] and "SLURM" in t["note"]
+    row = t["rows"][0]
+    assert row["rule"] == "plots" and row["peak"] == 300 << 20 and row["longest"] == 12.0 and row["mem_mb"] == 1024
+
+
+def test_tuning_on_a_local_run_without_benchmarks_runs_nothing(tmp_path):
+    run, calls = _details_run(tmp_path, kind="none", log=LOCAL_RUN)
+    t = run.tuning()
+    assert calls == [] and {r["rule"] for r in t["rows"]} == {"download", "make_samples"}
+    assert all(r["peak"] is None and r["longest"] is not None for r in t["rows"])
+
+
+def test_tuning_reads_at_most_400_benchmark_files_in_one_command(tmp_path):
+    p = tmp_path / "run.log"
+    rules = 20
+    log = "Job stats:\njob  count\n---  -----\n" + "".join(f"b{k}  30\n" for k in range(rules)) + "total  600\n\n"
+    for n in range(600):
+        log += (f"[Fri Dec  4 12:00:00 2026]\nrule b{n // 30}:\n    jobid: {n}\n    benchmark: bench/{n}.tsv\n\n"
+                f"[Fri Dec  4 12:00:05 2026]\nFinished jobid: {n} (Rule: b{n // 30})\n")
+    p.write_text(log)
+    source, calls = LocalLog(p), []
+    source.run = lambda cmd: calls.append(cmd) or ""
+    run = LiveRun(source, RunState(set()), "none", set())
+    run.step(time.time())
+    t = run.tuning()
+    assert len(calls) == 1 and calls[0].count(".tsv") == 400 and len(calls[0]) < 64 * 1024
+    assert "first 400 of 600" in t["note"]
+    assert len(t["rows"]) == 20 and all(r["longest"] is not None for r in t["rows"])
+
+
+TUNING = {"slurm": True, "per_rule": 30, "computed": 1, "note": None, "rows": [
+    {"rule": "align", "done": 400, "sampled": 30, "asked": {"cpus": 8, "mem": 32 * GiB, "limit": 14400},
+     "peak": 3 * GiB, "longest": 5400, "typical": 3000, "cpu_eff": 0.42, "wait": 610, "mem_mb": 10240, "runtime": 180,
+     "flag": "over"},
+    {"rule": "sort_<bam>", "done": 2, "sampled": 2, "asked": {"cpus": 1, "mem": 4 * GiB, "limit": 3600},
+     "peak": int(3.5 * GiB), "longest": 100, "typical": 90, "cpu_eff": None, "wait": None, "mem_mb": 11264,
+     "runtime": 5, "flag": "tight"},
+    {"rule": "plots", "done": 1, "sampled": 0, "asked": {"cpus": None, "mem": None, "limit": None}, "peak": None,
+     "longest": None, "typical": None, "cpu_eff": None, "wait": None, "mem_mb": None, "runtime": None, "flag": None}]}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_tuning_yaml_is_a_profiles_set_resources_block(tmp_path):
+    out = _node(tmp_path, f"process.stdout.write(sfYaml({json.dumps(TUNING['rows'])}));")
+    assert out == ("set-resources:\n  align:\n    mem_mb: 10240\n    runtime: 180\n"
+                   "  sort_<bam>:\n    mem_mb: 11264\n    runtime: 5\n")
+    assert _node(tmp_path, "process.stdout.write(sfYaml([]));") == ""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_tuning_table(tmp_path):
+    html = _node_esc(tmp_path, f"process.stdout.write(sfTuning({json.dumps(TUNING)}));")
+    rows = html.split("<tr")[2:]
+    assert "align" in rows[0] and "400 <small>(30 sampled)</small>" in rows[0] and "8 cores · 32 GB · 4:00:00" in rows[0]
+    assert ">3 GB" in rows[0] and 'class="over"' in rows[0] and "asks 11×" in rows[0]
+    assert "50 min" in rows[0] and "1:30:00" in rows[0] and "42%" in rows[0] and "10 min" in rows[0]
+    assert "10 GB" in rows[0] and "3:00:00" in rows[0]
+    assert "sort_&lt;bam&gt;" in rows[1] and 'class="tight"' in rows[1] and "asks 1.1×" in rows[1]
+    assert "plots" in rows[2] and "(0 sampled)" in rows[2] and "1 core ·" in rows[1] and "typical 2 min" in rows[1]
+    assert "the 30 latest finished jobs" in html and "3× the peak" in html and "2× the longest" in html
+    empty = _node_esc(tmp_path, "process.stdout.write(sfTuning({rows: [], note: 'Without SLURM <x>', per_rule: 30}));")
+    assert "No finished jobs yet" in empty and "Without SLURM &lt;x&gt;" in empty
+
+
+class _Chunks:
+    """A log source like the ssh one: a long log arrives over several reads."""
+    status = None
+
+    def __init__(self, chunks, run):
+        self.path, self.chunks, self.run = "/runs/p/.snakemake/log/x.snakemake.log", list(chunks), run
+
+    def read(self):
+        return self.chunks.pop(0).encode() if self.chunks else b""
+
+
+def test_a_log_caught_up_over_several_reads_is_history_until_a_read_comes_back_empty():
+    head, _, subs = DETAILS_LOG.partition("Job 1 has")
+    one, two = ("Job 1 has" + subs).splitlines(keepends=True)
+    answers = iter(["600|PENDING|1|4G|1:00:00|0:00|Priority|rule_align\n",
+                    "600|RUNNING|1|4G|1:00:00|0:01|None|rule_align\n601|PENDING|1|4G|1:00:00|0:00|None|rule_align\n",
+                    "600|RUNNING|1|4G|1:00:00|0:20|None|rule_align\n601|RUNNING|1|4G|1:00:00|0:01|None|rule_align\n"])
+    src = _Chunks([head, one, "", two], lambda cmd: next(answers, ""))
+    run = LiveRun(src, RunState({"align"}), "slurm", {"align"}, queue_interval=15)
+    run.step()                                           # the start of the history...
+    run.poll_queue()                                     # ...more of it (job 600, already queued)
+    run.poll_queue()                                     # an empty read: caught up; then job 601 is new
+    run.poll_queue()
+    assert "600" not in run.state.waits and "601" in run.state.waits
+
+
+def test_the_guard_against_old_jobs_grows_with_the_queue_interval(tmp_path):
+    run = LiveRun(LocalLog(tmp_path / "x.log"), RunState(set()), "none", set(), queue_interval=120)
+    assert run.state.late == 240
+    assert LiveRun(LocalLog(tmp_path / "x.log"), RunState(set()), "none", set()).state.late == 60
+
+
+def test_a_hanging_benchmark_read_does_not_hold_up_state(tmp_path):
+    started, release = threading.Event(), threading.Event()
+    run, _ = _bench_run(tmp_path, 3, real=False)
+
+    def hang(cmd):
+        started.set()
+        release.wait(10)
+        return ""
+    run.source.run = hang
+    srv, url = _serve(run)
+    ts = [threading.Thread(target=lambda: run.details("plots", usage=True), daemon=True),
+          threading.Thread(target=run.tuning, daemon=True)]
+    try:
+        for t in ts:
+            t.start()
+        assert started.wait(5)
+        t0 = time.time()
+        json.load(urllib.request.urlopen(url + "/state"))
+        json.load(urllib.request.urlopen(url + "/details?rule=plots"))
+        assert time.time() - t0 < 1
+    finally:
+        release.set()
+        for t in ts:
+            t.join(5)
+        srv.shutdown()
+        srv.server_close()

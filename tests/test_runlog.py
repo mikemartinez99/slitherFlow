@@ -159,3 +159,34 @@ def test_a_submission_keeps_its_log_path():
                           b"Job 0 has been submitted with SLURM jobid 4100003\n")
     assert ev[0]["log"] == "/work/pipe/.snakemake/slurm_logs/group_per_sample_index_bam_shrink_.../4100002.log"
     assert ev[1] == {"t": "submitted", "job": "0", "external": "4100003", "log": None}
+
+
+# ---- the files a job writes: its log and benchmark --------------------------------------------------------------
+FILES_RUN = """\
+[Fri Dec  4 12:01:22 2026]
+rule align:
+    input: data/a.fastq
+    output: results/a.bam
+    log: logs/align/a.log, logs/align/a.err
+    jobid: 5
+    benchmark: benchmarks/align/a.tsv
+    resources: tmpdir=/tmp
+
+[Fri Dec  4 12:02:00 2026]
+Error in rule align:
+    message: SLURM-job '4100001' failed, SLURM status is: 'FAILED'
+    jobid: 5
+    log: logs/align/a.log, logs/align/a.err (check log file(s) for error details)
+"""
+
+
+def test_a_jobs_log_and_benchmark_come_as_their_own_event():
+    ev = events(FILES_RUN)
+    files = [e for e in ev if e["t"] == "files"]
+    assert files == [{"t": "files", "job": "5", "log": "logs/align/a.log", "benchmark": "benchmarks/align/a.tsv"},
+                     {"t": "files", "job": "5", "log": "logs/align/a.log", "benchmark": None}]
+    assert {"t": "start", "job": "5", "rule": "align"} in ev                  # the other events are as they were
+
+
+def test_a_block_without_files_gives_no_files_event():
+    assert not [e for e in events(LOCAL_RUN) if e["t"] == "files"]

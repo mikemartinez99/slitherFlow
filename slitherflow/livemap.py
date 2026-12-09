@@ -10,6 +10,7 @@ next station lighting up likewise, a token running along that line for each job 
 import json
 import math
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -17,14 +18,14 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from .follow import TIMEOUT, open_log
+from .follow import TIMEOUT, LocalLog, job_file, open_log
 from .interactive import match_rules, rule_sources
 from .maps import draw, load_spec
 from .style import THEME_ROLES, THEMES
 from .runlog import LogReader
 from .replay import ReplayRun
-from .runstate import RunState
-from .schedulers import FAILURES, Slurm, _why, make_scheduler
+from .runstate import RunState, tune
+from .schedulers import FAILURES, Slurm, _why, make_scheduler, read_benchmarks
 
 
 def station_rules(m, sources):
@@ -112,6 +113,9 @@ def _nearest(pts, box):
 
 
 MAX_IDS, USAGE_TTL = 200, 60                  # sacct: one call of 200 jobs at most, kept a minute
+JOBLOG_LINES, JOBLOG_BYTES = 80, 16384        # the end of a failed job's log, on asking
+TUNING_PER_RULE, TUNING_MAX, TUNING_TTL = 30, 2000, 300     # the tuning report: a sample per rule, kept 5 minutes
+TUNING_BENCH = 400                            # benchmark files in its one command: one shell word stays well under 128 KB
 
 
 class LiveRun:
@@ -129,6 +133,13 @@ class LiveRun:
         self.wake, self.stop = threading.Event(), threading.Event()
         self.thread = None
         self._usage, self._fetching = {}, {}             # rule -> (time, usage, note); rule -> Event while fetching
+        self._tuning, self._tuning_busy = None, None     # the latest tuning report; an Event while one is made
+        # Queue waits are timed only for jobs submitted after the log was caught up on: a file here is read whole at
+        # once; one over ssh comes in pieces, so it is caught up at the first read that comes back empty
+        self.state.late = max(60, 2 * self.queue_interval)
+        self._had_data = False
+        if not isinstance(source, LocalLog):
+            self.state.watching = math.inf
         self._make_scheduler(None)
 
     def _make_scheduler(self, run_id):
@@ -143,17 +154,23 @@ class LiveRun:
             events = self.reader.feed(data) if data else []
             had = self.state.slurm_run_id
             self.state.apply(events, now)
+            if self.state.watching is None and isinstance(self.source, LocalLog):    # read whole: what comes next is new
+                self.state.watching = now
+            elif self.state.watching == math.inf and not data and self._had_data:
+                self.state.watching = now
+            self._had_data |= bool(data)
             if self.state.slurm_run_id != had:
                 self._make_scheduler(self.state.slurm_run_id)
 
     def poll_queue(self):
+        self.step()                                      # the latest submissions, even with no page open
         with self.lock:                                  # every rule the run has so far, not only the map's
             scheduler, known = self.scheduler, set(self.state.totals)
             groups, asked = self.state.group_rules(), self.state.known_jobs()
         counts, note, totals, jobs = scheduler.poll(known, groups)     # may be slow: no lock held
         with self.lock:
             if scheduler is self.scheduler:              # not replaced meanwhile
-                self.state.set_queue(counts, note, totals, jobs, asked)
+                self.state.set_queue(counts, note, totals, jobs, asked, now=time.time())
 
     def details(self, rule, usage=False, now=None, rows=200):
         """A station's Details, or None for a rule neither on the map nor in the run. With `usage`, sacct/sstat
@@ -165,20 +182,28 @@ class LiveRun:
                 return None
             scheduler = self.scheduler
             ids = self.state.usage_ids(rule, 10 ** 9)    # the jobs that have used something, most telling first
+            bench, benched = self.state.bench_for(rule, MAX_IDS)    # without SLURM: the jobs' benchmark files
         slurm = isinstance(scheduler, Slurm)
         fetched, got, note = None, None, None
         if usage and slurm and ids:
             fetched, got, note = self._fetch_usage(rule, scheduler, ids[:MAX_IDS], now)
-        elif not slurm:
-            note = "resource use needs SLURM"
+        elif not slurm and not bench:
+            note = "resource use needs SLURM, or a benchmark: file in the rule"
+        elif usage and not slurm:
+            fetched, got, note = self._fetch_usage(rule, None, bench, now, fetch=self._read_benchmarks)
         elif rule in self._usage and now - self._usage[rule][0] < USAGE_TTL:
             fetched, got, note = self._usage[rule]
         with self.lock:
             d = self.state.details(rule, got, now, limit=rows)
-        d.update(note=note, fetched=fetched, more=max(len(ids) - MAX_IDS, 0))
+        d.update(note=note, fetched=fetched, more=max((len(ids) if slurm else benched) - MAX_IDS, 0))
         return d
 
-    def _fetch_usage(self, rule, scheduler, ids, now):
+    def _read_benchmarks(self, jobs):
+        """{job: usage} from [(job, benchmark file)], read in one command where the run is."""
+        got = read_benchmarks(self.source.run, [job_file(self.source, path) for _, path in jobs])
+        return {job: u for (job, _), u in zip(jobs, got) if u}
+
+    def _fetch_usage(self, rule, scheduler, ids, now, fetch=None):
         while True:
             with self.lock:
                 kept = self._usage.get(rule)
@@ -192,9 +217,10 @@ class LiveRun:
             now = time.time()
         try:
             try:
-                kept = (time.time(), scheduler.details(ids), None)
+                kept = (time.time(), (fetch or scheduler.details)(ids), None)
             except FAILURES as e:
-                kept = (None, None, "could not read job details: " + _why(e).replace("squeue", "sacct"))
+                kept = (None, None, "could not read job details: " +
+                        _why(e).replace("squeue", "the benchmark files" if fetch else "sacct"))
             with self.lock:
                 if kept[0] is not None:
                     self._usage[rule] = kept
@@ -202,6 +228,87 @@ class LiveRun:
         finally:
             with self.lock:
                 self._fetching.pop(rule).set()
+
+    def tuning(self):
+        """The tuning report (see tune()): made on request, outside the lock, one at a time (a request meanwhile
+        waits for it), and kept TUNING_TTL seconds. On SLURM, sacct is asked about the last attempt of each rule's
+        latest finished jobs (TUNING_PER_RULE a rule, TUNING_MAX in all, in chunks); without it, the times come
+        from the log and memory from the rules' benchmark files, if any."""
+        while True:
+            with self.lock:
+                if self._tuning and time.time() - self._tuning["computed"] < TUNING_TTL:
+                    return self._tuning
+                busy = self._tuning_busy
+                if busy is None:
+                    busy = self._tuning_busy = threading.Event()
+                    break
+            busy.wait(TIMEOUT * (TUNING_MAX // 200 + 1) + 5)
+        try:
+            t = self._make_tuning()
+            with self.lock:
+                if t["kept"]:
+                    self._tuning = t
+            return t
+        finally:
+            with self.lock:
+                self._tuning_busy = None
+            busy.set()
+
+    def _make_tuning(self):
+        with self.lock:
+            scheduler, done = self.scheduler, dict(self.state.done)
+            waits = {rule: t["wait"] for rule, t in self.state.time_by_rule.items()}
+            slurm = isinstance(scheduler, Slurm)
+            sample = self.state.tuning_ids(TUNING_PER_RULE, TUNING_MAX) if slurm else \
+                self.state.tuning_local(TUNING_PER_RULE)
+            grouped = bool(self.state.group_of)
+        out = {"rows": [], "computed": time.time(), "slurm": slurm, "per_rule": TUNING_PER_RULE, "kept": True,
+               "note": "Group jobs are left out: their figures are the whole group's" if grouped else None}
+        if slurm:
+            try:
+                got = scheduler.details([ext for ids in sample.values() for ext in ids])
+            except FAILURES as e:
+                return dict(out, kept=False, note="could not read job details: " + _why(e).replace("squeue", "sacct"))
+            jobs = {rule: [got[ext] for ext in ids if ext in got] for rule, ids in sample.items()}
+        else:
+            files = [(job, path) for xs in sample.values() for job, _, path in xs if path]
+            got, out["note"] = {}, "Without SLURM, times are from the log; memory needs SLURM, or benchmark: files"
+            if len(files) > TUNING_BENCH:
+                out["note"] += f" (read for the first {TUNING_BENCH} of {len(files)} jobs that have one)"
+                files = files[:TUNING_BENCH]
+            try:
+                got = self._read_benchmarks(files) if files else {}
+            except FAILURES as e:
+                out.update(kept=False, note=out["note"] + "; could not read them: " +
+                           _why(e).replace("squeue", "the benchmark files"))
+            jobs = {rule: [dict(got.get(job) or {}, elapsed=(got.get(job) or {}).get("elapsed") or secs)
+                           for job, secs, _ in xs] for rule, xs in sample.items()}
+        out["rows"] = [tune(rule, done.get(rule, 0), js, waits.get(rule)) for rule, js in sorted(jobs.items())]
+        return out
+
+    def joblog(self, job):
+        """{"path", "text", "note"}: the end of a job's log (JOBLOG_LINES lines, JOBLOG_BYTES at most), read where
+        the run is, outside the lock; None for a job the run's log doesn't know. The path is only ever one the
+        run's log named for that job."""
+        with self.lock:
+            known, path = self.state.log_for(job)
+        if not known:
+            return None
+        if not path:
+            return {"path": None, "text": "", "note": "the run's log names no log file for this job"}
+        q = job_file(self.source, path)
+        note = None
+        try:
+            text = self.source.run(f"test -r {q} || exit 3; tail -n {JOBLOG_LINES} {q} | tail -c {JOBLOG_BYTES}")
+        except subprocess.CalledProcessError as e:
+            text = ""
+            note = "the log file is not there (yet), or cannot be read" if e.returncode == 3 else \
+                "could not read the log: " + _why(e).replace("squeue", "tail")
+        except FAILURES as e:
+            text, note = "", "could not read the log: " + _why(e).replace("squeue", "tail")
+        if note is None and len(text.encode("utf-8")) >= JOBLOG_BYTES:
+            note = "only its last 16 KB"
+        return {"path": path, "text": text, "note": note}
 
     def snapshot(self, now=None, w=None):
         with self.lock:
@@ -252,6 +359,16 @@ def make_live_handler(page, run):
                     self.send_error(404)
                 else:
                     self._send("application/json", json.dumps(d))
+            elif url.path == "/tuning":
+                run.step(time.time())
+                self._send("application/json", json.dumps(run.tuning()))
+            elif url.path == "/joblog":
+                run.step(time.time())
+                got = run.joblog(parse_qs(url.query).get("id", [""])[0])
+                if got is None:
+                    self.send_error(404)
+                else:
+                    self._send("application/json", json.dumps(got))
             elif url.path == "/state":
                 q, opts = parse_qs(url.query), {}
                 if getattr(run, "replay", False) and "at" in q:     # a replay's time: a number, or a bad request
@@ -423,6 +540,20 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
                    station should be done. On SLURM, opening it also asks the cluster (sacct) what the jobs used,
                    at most once a minute; amber marks a job near its memory or time limit. A group job's figures
                    are the whole group's</dd>
+  <dt>Why did it fail?</dt><dd>In Details, a failed job has a Log button: it shows the last 80 lines of the
+                   log the run named for that job (its SLURM log, or for a job run here its rule's log), read
+                   with one <code>tail</code> on each click</dd>
+  <dt>Benchmark files</dt><dd>Without SLURM, a rule with a <code>benchmark:</code> file shows its jobs' peak
+                   memory and CPU time in Details, read from those files (the latest 200) when Details opens</dd>
+  <dt>Where the time goes</dt><dd>On SLURM the box sums up why jobs are queued (squeue's reasons), and Details
+                   says how long a rule's jobs waited before starting. <b>Time</b> colours each station by the
+                   share of a typical job's time spent queued, in five steps of blue from near the map's
+                   background (mostly running) to far from it (mostly waiting); plain: not timed yet. Waits are timed only for jobs submitted while slitherflow
+                   watches, to within one queue check</dd>
+  <dt>Tuning</dt><dd>The Tuning button lists, for each rule with finished jobs, what they asked for and used,
+                   and suggests a memory request (3&times; the peak) and time limit (2&times; the longest). It
+                   asks the cluster (sacct) about up to 30 of each rule's latest finished jobs, at most every 5
+                   minutes; Copy as YAML gives a profile's <code>set-resources:</code></dd>
   <dt>Replay</dt><dd>With <code>--replay</code>, the bar under the map plays the log back: play or pause, drag
                    to any time, pick a speed. Nothing shows as queued and there is no Details: the queue's past
                    isn't kept</dd>
@@ -523,12 +654,35 @@ LIVE_CSS = """
                           border: 1px solid var(--edge); background: var(--bg); color: var(--ink); }
   #sf-run .tools button.on { border-color: #f59e0b; }
   #sf-run .notes p { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+  #sf-run .legend:not(:empty) { margin-top: 8px; font-size: 12px; }
+  #sf-tuning { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 20; box-sizing: border-box;
+               width: max-content; max-width: 94vw; max-height: calc(100vh - 96px); overflow: auto; padding: 10px 14px;
+               font: 12.5px system-ui, sans-serif; background: var(--panel); color: var(--ink);
+               border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25); }
+  #sf-tuning[hidden] { display: none; }
+  #sf-tuning .head { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 6px; }
+  #sf-tuning .head b { font-size: 14px; }
+  #sf-tuning button { font: 12px system-ui, sans-serif; padding: 2px 8px; margin-left: 6px; border-radius: 6px;
+                      cursor: pointer; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); }
+  #sf-tuning table { border-collapse: collapse; }
+  #sf-tuning th, #sf-tuning td { text-align: left; padding: 3px 12px 3px 0; white-space: nowrap; vertical-align: top; }
+  #sf-tuning th { color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--edge); }
+  #sf-tuning td { font-variant-numeric: tabular-nums; }
+  #sf-tuning small, #sf-tuning .muted { color: var(--muted); }
+  #sf-tuning p { max-width: 760px; margin: 8px 0 0; }
+  #sf-tuning small.over { color: #b45309; font-weight: 600; }
+  #sf-tuning small.tight { color: #dc2626; font-weight: 600; }
+  :root.dark #sf-tuning small.over { color: #f59e0b; }
+  @media (prefers-color-scheme: dark) { :root:not(.light) #sf-tuning small.over { color: #f59e0b; } }
+  #sf-tuning pre { margin: 4px 0 0; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 6px; font-size: 12px; }
+  #sf-run .legend .scale { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  #sf-run .legend .scale i { flex: 1; height: 10px; border-radius: 2px; }
   #sf-run .notes p.warn { color: #b45309; }
   #sf-run .notes p.end { color: #16a34a; font-weight: 600; }
   #sf-run.failed .notes p.end { color: #dc2626; }
   .sf-counts { padding: 6px 12px; font: 13px system-ui, sans-serif; border-bottom: 1px solid var(--edge); }
   .sf-counts .failed { color: #dc2626; }
-  #panel:not(:has(pre)) #panel-copy, #panel:not(:has(pre)) #panel-code { display: none; }  /* no code here */
+  #panel:not(:has(#panel-body pre)) #panel-copy, #panel:not(:has(#panel-body pre)) #panel-code { display: none; }  /* no code here */
   /* the code waits for Show code: until then a panel shows the counts and where the rule is */
   #panel:not(.code) #panel-body > :not(.sf-counts), #panel:not(.code) #panel-copy { display: none; }
   #panel-link { display: none; }        /* a link to this computer's page: of no use to anyone else */
@@ -547,6 +701,10 @@ LIVE_CSS = """
   #sf-details .amber { color: #b45309; font-weight: 600; }
   #sf-details small, #sf-details .muted { color: var(--muted); }
   #sf-details button.all { margin-top: 4px; }
+  #sf-details button.log { font-size: 11px; padding: 0 5px; margin-left: 4px; }
+  #sf-details .joblog { margin-top: 6px; }
+  #sf-details .joblog pre { max-height: 240px; max-width: 640px; overflow: auto; margin: 4px 0 0; padding: 6px 8px;
+                            font-size: 11.5px; border: 1px solid var(--edge); border-radius: 6px; }
   .sf-counts .grp { margin-top: 4px; color: var(--muted); max-width: 360px; }
   .sf-counts .grp b { color: var(--ink); font-weight: 600; }
   .sf-tag { display: inline-block; min-width: 9px; padding: 0 4px; border-radius: 4px; color: #fff;
@@ -609,7 +767,8 @@ const sfOrder = jobs => jobs.map((j, i) => [j, i]).sort(([a, i], [b, k]) => {
   const rank = j => j.state === "failed" ? 0 : j.state === "running" ? 1 : 2;
   return rank(a) - rank(b) || (rank(a) === 1 ? sfRisk(b) - sfRisk(a) : 0) || i - k;
 }).map(([j]) => j);
-const sfDetails = (d, all) => {
+// `log`: a failed job's log, open under the table: {id} while it is read, then {id, path, text, note}
+const sfDetails = (d, all, log) => {
   const out = [], line = (k, v) => out.push(`<tr><th>${k}</th><td>${v}</td></tr>`);
   const a = d.asked || {}, grp = d.shared ? ", for the group" : "";
   if (a.cpus || a.mem || a.limit)
@@ -634,6 +793,9 @@ const sfDetails = (d, all) => {
   if (Object.keys(why).length) {
     line("Waiting", Object.entries(why).map(([r, n]) => `${n} · ${esc(r)}`).join(", "));
   }
+  const wt = d.waited;                             // in the queue, before starting: for jobs timed while watching
+  if (wt) line("Waited", `typical ${sfWait(wt.typical)} · longest ${sfDur(wt.longest)} <small>(${wt.n} job${
+    wt.n === 1 ? "" : "s"} timed)</small>`);
   if (d.typical != null || d.peak != null)
     line("Finished", [d.typical != null ? `typical ${sfMins(d.typical)}` : null,
                       d.longest != null ? `longest ${sfDur(d.longest)}` : null,
@@ -650,13 +812,18 @@ const sfDetails = (d, all) => {
         const st = j.slurm_state && j.slurm_state !== "COMPLETED" ? j.slurm_state.toLowerCase().replace(/_/g, " ")
           : j.state;
         const tc = sfNear(j.elapsed, j.limit) ? ' class="amber"' : "", mc = sfNear(j.max_rss, j.mem_req) ? ' class="amber"' : "";
-        return `<tr class="${esc(j.state)}"><td>${name}</td><td>${esc(st)}${j.reason ? `<br><small>${esc(j.reason)}</small>` : ""}</td>` +
+        const btn = j.state === "failed" ? ` <button type="button" class="log" data-id="${esc(j.id)}">${
+          log && log.id === j.id ? "Hide log" : "Log"}</button>` : "";
+        return `<tr class="${esc(j.state)}"><td>${name}</td><td>${esc(st)}${btn}${j.reason ? `<br><small>${esc(j.reason)}</small>` : ""}</td>` +
           `<td${tc}>${sfDur(j.elapsed)}${j.limit ? ` / ${sfDur(j.limit)}` : ""}</td><td${mc}>${sfMem(j.max_rss)}${
           j.mem_req ? ` / ${sfMem(j.mem_req)}` : ""}</td><td>${sfDur(j.cpu_time)}</td></tr>`;
       }).join("") + "</table>";
     const total = d.rows_total || jobs.length;
     if (rows.length < total) html += `<button type="button" class="all">Show more (${rows.length} of ${total})</button>`;
   } else html += '<p class="muted">No jobs yet</p>';
+  if (log) html += `<div class="joblog"><small>Log of job ${esc(log.id)}${log.path ? `: ${esc(log.path)}` : ""}${
+    log.text ? " (its end)" : ""}</small>${!("text" in log) ? '<p class="muted">Reading…</p>' : log.text ?
+    `<pre>${esc(log.text)}</pre>` : ""}${log.note ? `<p class="muted">${esc(log.note)}</p>` : ""}</div>`;
   if (d.more) html += `<p class="muted">Usage for the 200 jobs most worth checking; ${d.more} more without it</p>`;
   return html;
 };
@@ -732,6 +899,56 @@ const sfTaken = (secs, timeZone) => {
   return `${+p.day} ${month} ${p.year}, ${p.hour}:${p.minute}`;
 };
 """
+
+# Where the time goes, and the tuning report: helpers kept apart from LIVE_JS for the tests, carried in with
+# DETAILS_JS (so the page and the tests that run DETAILS_JS have them) without another placeholder.
+TOOLS_JS = """
+// the box's line on the queue: "42 queued: 30 Priority, 12 Resources", the four commonest reasons
+const sfWhy = (n, why) => !n || !why || !why.length ? "" : `${n} queued: ` + why.slice(0, 3 + (why.length === 4))
+  .map(([r, k]) => `${k} ${r}`).concat(why.length > 4 ? [`${why.slice(3).reduce((a, [, k]) => a + k, 0)} other`] : [])
+  .join(", ");
+const sfWait = s => s < 60 ? "under 1 min" : sfMins(s);
+// the share of a typical job's life spent waiting, from a rule's {wait, run}: null without both
+const sfShare = t => t && t.wait != null && t.run != null && t.wait + t.run > 0 ? t.wait / (t.wait + t.run) : null;
+// an ordered scale in five steps of one hue (blue, clear of the green, amber and red that mean done, running and
+// failed): from mostly running, near the map's background, to mostly waiting, far from it. Each theme has its own
+// steps, checked for even lightness steps and contrast against its background
+const SF_HEAT = {light: ["#86b6ef", "#5598e7", "#2a78d6", "#1c5cab", "#104281"],
+                 dark: ["#184f95", "#256abf", "#3987e5", "#6da7ec", "#9ec5f4"]};
+const sfHeat = (share, dark) => SF_HEAT[dark ? "dark" : "light"][Math.min(4, Math.floor(Math.max(0, share) * 5))];
+// The tuning report (the /tuning answer) as a table, and as a Snakemake profile's set-resources block
+const sfTuning = t => {
+  const rows = t.rows || [], cell = v => `<td>${v}</td>`;
+  let html = "";
+  if (rows.length) html = '<table class="tune"><tr><th>Rule</th><th>Finished</th><th>Asked for</th><th>Peak memory</th>' +
+    '<th>Run time</th><th>CPU use</th><th>Waited</th><th>Suggested</th></tr>' + rows.map(r => {
+    const a = r.asked || {};
+    const ask = [a.cpus ? `${a.cpus} core${a.cpus === 1 ? "" : "s"}` : null, a.mem ? sfMem(a.mem) : null, a.limit ? sfDur(a.limit) : null]
+      .filter(Boolean).join(" · ") || "—";
+    const x = a.mem && r.peak ? a.mem / r.peak : null;
+    const flag = r.flag && x ? ` <small class="${r.flag}">asks ${x < 10 ? x.toFixed(1) : Math.round(x)}×${
+      r.flag === "tight" ? ": tight" : ""}</small>` : "";
+    const run = r.typical != null ? `typical ${sfWait(r.typical)}, longest ${sfDur(r.longest)}` : "—";
+    const tip = [r.mem_mb ? sfMem(r.mem_mb * 1024 ** 2) : null, r.runtime ? sfDur(r.runtime * 60) : null]
+      .filter(Boolean).join(" · ") || "—";
+    return `<tr class="${r.flag || ""}">` + cell(esc(r.rule)) + cell(`${r.done} <small>(${r.sampled} sampled)</small>`) +
+      cell(ask) + cell(sfMem(r.peak) + flag) + cell(run) + cell(r.cpu_eff != null ? `${Math.round(100 * r.cpu_eff)}%` : "—") +
+      cell(r.wait != null ? sfWait(r.wait) : "—") + cell(tip) + "</tr>";
+  }).join("") + "</table>";
+  else html = '<p class="muted">No finished jobs yet</p>';
+  html += `<p class="muted">From the ${t.per_rule || 30} latest finished jobs of each rule (their last try). Suggested: ` +
+    "memory 3× the peak and time 2× the longest, rounded up. Asks over 5× the peak, or under 1.5×, are marked. " +
+    "CPU use: CPU time ÷ (run time × cores).</p>";
+  if (t.note) html += `<p class="muted">${esc(t.note)}</p>`;
+  return html;
+};
+const sfYaml = rows => {
+  const out = (rows || []).filter(r => r.mem_mb || r.runtime).map(r => `  ${r.rule}:\\n` +
+    (r.mem_mb ? `    mem_mb: ${r.mem_mb}\\n` : "") + (r.runtime ? `    runtime: ${r.runtime}\\n` : ""));
+  return out.length ? "set-resources:\\n" + out.join("") : "";
+};
+"""
+DETAILS_JS += TOOLS_JS
 
 LIVE_JS = """
 <script>
@@ -991,6 +1208,7 @@ __LABELS__
       if (snap.off_map) notes.push(["", `${snap.off_map} job${snap.off_map === 1 ? "" : "s"} from rules not on the map`]);
       if (snap.grown && !snap.ended) notes.push(["", `${snap.grown} job${snap.grown === 1 ? "" : "s"} added since the run began (checkpoints): a station's total may still grow`]);
       if (snap.queue_note) notes.push(["", snap.queue_note]);
+      if (snap.from_scheduler && sfWhy(snap.queued, snap.queued_why)) notes.push(["", sfWhy(snap.queued, snap.queued_why)]);
       if (snap.connection) notes.push(["warn", "⚠ " + snap.connection]);
       const ends = {finished: "The run finished", failed: "The run failed", stopped: "The run was stopped"};
       if (snap.ended) notes.push(["end", ends[snap.ended] || "The run ended"]);
@@ -1100,6 +1318,7 @@ __LABELS__
     }
     tell(prev, snap);
     prev = snap;
+    if (timeOn) heat(snap);
     place();
     track();
     relabel();
@@ -1231,10 +1450,13 @@ __LABELS__
   sec.id = "sf-details";
   document.getElementById("panel-body").after(sec);
   let dRule = null, dData = null, dAll = false, dTimer = null, dPending = false, dRows = 200;
+  let dLog = null;                                 // the failed job's log shown under the table, kept across redraws
   const dRender = () => {
     if (!dData) { sec.innerHTML = '<p class="muted">Loading…</p>'; return; }
     const note = dData.note ? `<p class="muted">${esc(dData.note)}</p>` : dPending ? '<p class="muted">Fetching usage…</p>' : "";
-    sec.innerHTML = sfDetails(dData, dAll) + note;
+    sec.innerHTML = sfDetails(dData, dAll, dLog) + note;
+    const pre = sec.querySelector(".joblog pre");
+    if (pre) pre.scrollTop = pre.scrollHeight;     // the end of a log is where it says what went wrong
     const r = panel.getBoundingClientRect(), pad = 12;      // grown with its details: keep it on the screen
     if (r.right > innerWidth - pad) panel.style.left = Math.max(pad, innerWidth - pad - r.width) + "px";
     if (r.bottom > innerHeight - pad) panel.style.top = Math.max(pad, innerHeight - pad - r.height) + "px";
@@ -1242,6 +1464,18 @@ __LABELS__
     if (all) all.addEventListener("click", e => {    // the rows already here, then 200 more at a time
       e.stopPropagation();
       if (!dAll && dData.jobs.length > 20) { dAll = true; dRender(); } else { dAll = true; dRows += 200; dFetch(false); }
+    });
+    for (const b of sec.querySelectorAll("button.log")) b.addEventListener("click", async e => {
+      e.stopPropagation();                         // a failed job's log, read only on this click; again hides it
+      const id = b.dataset.id, rule = dRule;
+      if (dLog && dLog.id === id) { dLog = null; dRender(); return; }
+      dLog = {id}; dRender();
+      let got;
+      try {
+        const r = await fetch(`joblog?id=${encodeURIComponent(id)}`, {cache: "no-store"});
+        got = r.ok ? await r.json() : {text: "", note: r.status === 404 ? "no such job in this run" : r.statusText};
+      } catch (err) { got = {text: "", note: "could not reach the slitherflow server"}; }
+      if (rule === dRule && dLog && dLog.id === id) { dLog = {id, ...got}; dRender(); }
     });
   };
   const dFetch = async usage => {
@@ -1261,6 +1495,7 @@ __LABELS__
     clearInterval(dTimer); dTimer = null;
     panel.classList.toggle("details", on);
     more.textContent = on ? "Hide details" : "Details";
+    dLog = null;
     if (!on) { dRule = null; dData = null; sec.innerHTML = ""; return; }
     const hot = document.querySelector(".sf-hot.on");
     dRule = hot && hot.dataset.rule; dAll = false; dData = null; dPending = true; dRows = 200;
@@ -1312,6 +1547,67 @@ __LABELS__
     } catch (e) { if (n < answered) return; lost = "lost the connection to the slitherflow server"; }
     status(last, lost);
   };
+  // Time: each station's fill shows the share of a typical job's life spent waiting in the queue, from the
+  // snapshot's per-rule typical wait and run (no extra request); stations without them are left plain
+  let timeOn = false;
+  const legend = document.createElement("div");
+  legend.className = "legend";
+  box.querySelector(".tools").before(legend);
+  const heat = snap => {
+    const rgb = (back ? getComputedStyle(back).fill : "").match(/[0-9]+/g), dark = !!rgb && rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11 < 128;
+    let timed = 0;
+    for (const [rule, s] of Object.entries(S)) {
+      const share = timeOn ? sfShare(snap && snap.time && snap.time[rule]) : null;
+      if (share != null) timed++;
+      for (const m of s.marks) {
+        m.fill.style.fill = !timeOn ? "" : share == null ? "none" : sfHeat(share, dark);
+        m.fill.style.opacity = timeOn && share != null ? "0.95" : "";
+      }
+    }
+    legend.innerHTML = !timeOn ? "" : `<div>Share of a typical job's time spent queued</div><div class="scale">` +
+      `<span>running</span>${[0, 0.2, 0.4, 0.6, 0.8].map(x => `<i style="background: ${sfHeat(x, dark)}" title="${
+      100 * x}–${100 * x + 20}%"></i>`).join("")}<span>waiting</span></div><div class="muted">${timed ? "Plain stations: no waits timed" :
+      "No waits timed yet: SLURM only, for jobs submitted while this page's server is watching"}</div>`;
+  };
+  tool("sf-time", "Time", "Colour the stations by how much of a typical job's time is spent waiting in the queue",
+       b => { timeOn = !timeOn; b.classList.toggle("on", timeOn); heat(last); });
+  // Tuning: a report on each rule's finished jobs, made by the server only when this is opened
+  const tuneBox = document.createElement("div");
+  tuneBox.id = "sf-tuning"; tuneBox.hidden = true;
+  tuneBox.setAttribute("role", "dialog"); tuneBox.setAttribute("aria-label", "Tuning report");
+  document.body.append(tuneBox);
+  let tuneData = null;
+  const tuneShow = () => {
+    const yaml = tuneData ? sfYaml(tuneData.rows) : "";
+    tuneBox.innerHTML = `<div class="head"><b>Tuning</b><span><button type="button" class="copy"${yaml ? "" : " disabled"}>` +
+      'Copy as YAML</button><button type="button" class="close" aria-label="Close" title="Close (Esc)">&times;</button></span></div>' +
+      (tuneData ? sfTuning(tuneData) + (yaml ? `<details><summary>The YAML, for a Snakemake profile</summary><pre>${
+        esc(yaml)}</pre></details>` : "") : '<p class="muted">Looking up the finished jobs…</p>');
+    tuneBox.querySelector(".close").addEventListener("click", () => tuneOpen(false));
+    const copy = tuneBox.querySelector(".copy");
+    copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(yaml); copy.textContent = "Copied"; }
+      catch (e) {                                  // no clipboard: open the YAML, selected, to copy by hand
+        const d = tuneBox.querySelector("details"); d.open = true;
+        getSelection().selectAllChildren(d.querySelector("pre")); copy.textContent = "Selected: press Ctrl-C or ⌘C";
+      }
+    });
+  };
+  const tuneOpen = async on => {
+    tuneBox.hidden = !on;
+    tuneButton.classList.toggle("on", on);
+    if (!on) return;
+    tuneData = null; tuneShow();
+    try {
+      const r = await fetch("tuning", {cache: "no-store"});
+      if (!r.ok) throw new Error(r.statusText);
+      tuneData = await r.json();
+    } catch (e) { tuneData = {rows: [], note: "could not reach the slitherflow server"}; }
+    if (!tuneBox.hidden) tuneShow();
+  };
+  const tuneButton = tool("sf-tune", "Tuning", "What each rule's finished jobs asked for and used, and what to ask for",
+                          () => tuneOpen(tuneBox.hidden));
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !tuneBox.hidden) tuneOpen(false); });
   const poll = async () => { for (const f of ticks) f(); await ask(); setTimeout(poll, 500); };
 __REPLAY__
 __FILTER__

@@ -8,6 +8,7 @@
     s.group_rules()                             # {group: {rules}} learned so far, for the scheduler
     s.snapshot(now=time.time())                 # -> dict, see snapshot()
 """
+import math
 import re
 from datetime import timedelta
 from pathlib import PurePosixPath
@@ -26,6 +27,55 @@ def _risk(j, mem_key="mem_req"):
     t = j["elapsed"] / j["limit"] if j.get("limit") and j.get("elapsed") is not None else 0
     m = j["max_rss"] / j[mem_key] if j.get(mem_key) and j.get("max_rss") is not None else 0
     return max(t, m)
+
+
+def _median(xs):
+    xs = sorted(xs)
+    if not xs:
+        return None
+    m = len(xs) // 2
+    return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
+
+
+def suggest_mem_mb(peak):
+    """A memory request (MB) for a rule: 3 x its peak, rounded up to 256 MB to 1 GB, 1 GB to 16 GB, else 4 GB."""
+    if peak is None:
+        return None
+    mb = 3 * peak / (1 << 20)
+    step = 256 if mb <= 1024 else 1024 if mb <= 16384 else 4096
+    return max(256, -(-int(math.ceil(mb)) // step) * step)
+
+
+def suggest_runtime_min(longest):
+    """A time limit (minutes) for a rule: 2 x its longest job, rounded up to 5 minutes to an hour, 30 minutes to
+    6 hours, else an hour."""
+    if longest is None:
+        return None
+    m = 2 * longest / 60
+    step = 5 if m <= 60 else 30 if m <= 360 else 60
+    return max(5, -(-int(math.ceil(m)) // step) * step)
+
+
+def tune(rule, done, jobs, wait=None):
+    """A row of the tuning report from a sample of a rule's finished jobs ({elapsed, max_rss, cpu_time, cpus,
+    mem_req, limit}): what they asked for, used and took, and what to ask for. `flag`: "over" when the memory asked
+    for is more than 5x the peak, "tight" when under 1.5x."""
+    asks = [(j.get("cpus"), j.get("mem_req"), j.get("limit")) for j in jobs]
+    asks = [a for a in asks if any(a)]
+    cpus, mem, limit = max(set(asks), key=asks.count) if asks else (None, None, None)
+    times = sorted(j["elapsed"] for j in jobs if j.get("elapsed") is not None)
+    peaks = [j["max_rss"] for j in jobs if j.get("max_rss") is not None]
+    used = [j for j in jobs if j.get("cpu_time") is not None and j.get("elapsed") and j.get("cpus")]
+    peak = max(peaks) if peaks else None
+    flag = None
+    if peak and mem:
+        flag = "over" if mem > 5 * peak else "tight" if mem < 1.5 * peak else None
+    return {"rule": rule, "done": done, "sampled": len(jobs), "asked": {"cpus": cpus, "mem": mem, "limit": limit},
+            "peak": peak, "longest": times[-1] if times else None, "typical": _median(times),
+            "cpu_eff": round(sum(j["cpu_time"] for j in used) / sum(j["elapsed"] * j["cpus"] for j in used), 3)
+            if used else None, "wait": wait,
+            "mem_mb": suggest_mem_mb(peak), "runtime": suggest_runtime_min(times[-1] if times else None),
+            "flag": flag}
 
 
 class RunState:
@@ -74,18 +124,37 @@ class RunState:
         self.from_folder = {}           # job -> the values taken from its log folder
         self._values = (None, None)     # (`indexed` when made, the list of values)
         self.indexed = 0                # changes to by_value: the list of values is made again after one
+        self.ext_log = {}               # scheduler job id -> the log its submission line named
+        self.ext_job = {}               # scheduler job id -> Snakemake's job id
+        # Where the time goes (wall-clock seconds, as squeue is asked): waits are measured only for jobs submitted
+        # while slitherflow watches, from when their submission line arrived to when squeue first saw them start
+        self.watching = None            # when the log was first read: the submissions in that read are history
+        self.sub_at, self.start_at, self.done_at = {}, {}, {}    # scheduler job id -> wall time
+        self.waits = {}                 # scheduler job id -> seconds queued
+        self.late = 60                  # a job that started this long before its submission was read is history
+        self.queued_why = []            # [[reason, jobs]] of the jobs queued now, most first
+        self.time_by_rule = {}          # rule -> {wait, run, n}: typical wait and run, from the latest poll
 
     def apply(self, events, received):
+        if events and self.watching is None:       # (a LiveRun following a log over ssh decides this itself)
+            self.watching = received
         for e in events:
             getattr(self, "_" + e["t"], lambda e, received: None)(e, received)
 
-    def set_queue(self, counts, note, totals=None, jobs=None, asked=()):
+    def set_queue(self, counts, note, totals=None, jobs=None, asked=(), now=None):
         """The scheduler's counts (see schedulers.py); `jobs`, {job id: {state, group, rules, partial}}, is every
         job in its queue, and `asked` the scheduler job ids known before it was asked: one of those (or a job seen
-        in the queue before) that isn't in the queue any more is over."""
+        in the queue before) that isn't in the queue any more is over. `now`: when it was asked (wall clock), to
+        time the jobs' waits."""
         self.queue, self.queue_note, self.queue_totals = counts, note, totals
+        self.queued_why = []
         if jobs is None:
             return
+        why = {}
+        for j in jobs.values():
+            if j["state"] == "queued":
+                why[j.get("reason") or "no reason given"] = why.get(j.get("reason") or "no reason given", 0) + 1
+        self.queued_why = sorted(([r, n] for r, n in why.items()), key=lambda x: -x[1])
         for job, j in jobs.items():
             if j["group"]:
                 self._learn(job, j["group"], j["rules"], j["partial"])
@@ -96,6 +165,42 @@ class RunState:
         gone = (set(self.in_queue) | set(asked)) - set(jobs)
         self.over |= {job for job in gone if job in self.group_of}
         self.in_queue = {job: j["state"] for job, j in jobs.items()}
+        if now is not None:
+            self._time_jobs(jobs, now)
+
+    def _time_jobs(self, jobs, now):
+        """A job squeue sees running for the first time started `elapsed` ago: its wait is from its submission line
+        to then. Not for one whose submission was in the first read of the log, or that started long before its
+        line was read (a log still being caught up on)."""
+        for job, j in jobs.items():
+            if j["state"] != "running" or job in self.start_at:
+                continue
+            self.start_at[job] = start = now - (j.get("elapsed") or 0)
+            sub = self.sub_at.get(job)
+            if sub is not None and sub > self.watching and start > sub - self.late:
+                self.waits[job] = max(0, start - sub)
+        by_rule = {}
+        groups = self.group_rules()
+        for job, wait in self.waits.items():
+            run = self._ran(job, now)
+            rules = groups.get(self.group_of[job], ()) if job in self.group_of else \
+                [self.jobs.get(self.ext_job.get(job), {}).get("rule")]
+            for rule in rules:
+                if rule is not None:
+                    w, r = by_rule.setdefault(rule, ([], []))
+                    w.append(wait)
+                    if run is not None:
+                        r.append(run)
+        self.time_by_rule = {rule: {"wait": _median(w), "run": _median(r), "n": len(w)}
+                             for rule, (w, r) in by_rule.items()}
+
+    def _ran(self, job, now):
+        """How long a scheduler job ran (or has run so far): from its start to its Finished line, else squeue's
+        last word on it."""
+        if job in self.done_at and job in self.start_at:
+            return max(0, self.done_at[job] - self.start_at[job])
+        seen = self.slurm_jobs.get(job) or {}
+        return seen.get("elapsed") if seen.get("state") == "running" else None
 
     def known_jobs(self):
         """The scheduler job ids known so far: pass them to set_queue as `asked` for the poll about to be made."""
@@ -151,6 +256,8 @@ class RunState:
         if e["external"] not in r["attempts"]:
             r["attempts"].append(e["external"])
         r["submitted"] = self.last
+        self.ext_log[e["external"]] = e.get("log")
+        self.sub_at[e["external"]], self.ext_job[e["external"]] = received, e["job"]
         for part in PurePosixPath(e.get("log") or "").parts:     # .../rule_<rule>/[<wildcards>/]<id>.log
             if part.startswith("rule_") and r["rule"] is None:
                 r["rule"] = part[len("rule_"):]
@@ -164,6 +271,51 @@ class RunState:
             group, rules, partial = read_job_name(folder, set(self.totals))
             if group:
                 self._learn(e["external"], group, rules, partial)
+
+    def _files(self, e, received):
+        r = self._record(e["job"])
+        for key in ("log", "benchmark"):
+            if e.get(key):
+                r[key] = e[key]
+
+    def log_for(self, job):
+        """(known, path or None): the log the run's log named for a scheduler job, or for a Snakemake job its latest
+        attempt's, or if it ran here its rule's `log:`. Ids are only looked up, never used in a command."""
+        if job in self.ext_log:
+            return True, self.ext_log[job]
+        r = self.jobs.get(job)
+        if r is None:
+            return False, None
+        return True, self.ext_log.get(r["attempts"][-1]) if r["attempts"] else r.get("log")
+
+    def tuning_ids(self, per_rule, cap):
+        """{rule: [scheduler ids]}: the last attempt of each rule's latest finished jobs, at most `per_rule` a rule
+        and about `cap` in all. Group jobs are left out: their figures are the whole group's."""
+        done = {}
+        for job, r in self.jobs.items():
+            if r["done"] and r["attempts"] and r["rule"] and r["attempts"][-1] not in self.group_of:
+                done.setdefault(r["rule"], []).append((r["finished"] or self.first or 0, r["attempts"][-1]))
+        n = min(per_rule, max(1, cap // max(len(done), 1)))
+        key = lambda x: (x[0], int(x[1]) if x[1].isdigit() else 0)
+        return {rule: [ext for _, ext in sorted(xs, key=key, reverse=True)[:n]] for rule, xs in done.items()}
+
+    def tuning_local(self, per_rule):
+        """{rule: [(job, seconds by the log, benchmark file or None)]}: each rule's latest jobs finished here."""
+        done = {}
+        for job, r in self.jobs.items():
+            if r["done"] and not r["attempts"] and r["rule"] and r["started"] and r["finished"]:
+                done.setdefault(r["rule"], []).append(
+                    (r["finished"], job, (r["finished"] - r["started"]).total_seconds(), r.get("benchmark")))
+        return {rule: [x[1:] for x in sorted(xs, key=lambda x: x[0], reverse=True)[:per_rule]]
+                for rule, xs in done.items()}
+
+    def bench_for(self, rule, n):
+        """([(job, benchmark file)] of `rule`'s jobs finished here, the latest first, at most `n`; how many there are)."""
+        mine = [(j, r) for j, r in self.jobs.items() if r["rule"] == rule and r["done"] and r.get("benchmark")
+                and not r["attempts"]]
+        mine = [(j, r["benchmark"]) for j, r in reversed(mine)]
+        mine.sort(key=lambda x: self.jobs[x[0]]["finished"] or self.first or 0, reverse=True)
+        return mine[:n], len(mine)
 
     def _over(self, job):
         """A job is over: its own submission, else (it ran inside a group, whose members the log doesn't name)
@@ -205,6 +357,8 @@ class RunState:
         self.finish_times.append(self.last)
         r = self._record(e["job"])
         r["finished"], r["done"] = self.last, True
+        if e["job"] in self.external:
+            self.done_at[self.external[e["job"]]] = received
         r["rule"] = r["rule"] or rule
         if rule is not None:
             self.done[rule] = self.done.get(rule, 0) + 1
@@ -335,6 +489,7 @@ class RunState:
                 "ended": self.ended, "slurm_run_id": self.slurm_run_id, "queue_note": self.queue_note,
                 "off_map": sum(n for r, n in self.totals.items() if r not in self.map_rules),
                 "groups": self._groups(), "eta": self._run_eta(now), **self._overall(),
+                "queued_why": self.queued_why if self.queue is not None else [], "time": self.time_by_rule,
                 **({"filter": picked} if w is not None else {})}
 
     def _groups(self):
@@ -443,9 +598,11 @@ class RunState:
                 elapsed = (self.last - r["started"]).total_seconds() + max(now - (self.last_received or now), 0)
             else:
                 elapsed = None
+            u = usage.get(job) or {}                    # from its benchmark file, if read
             rows.append({"id": job, "state": state, "slurm_state": None, "attempt": 1, "group": None,
-                         "rules": None, "reason": None, "elapsed": elapsed, "limit": None, "cpus": None,
-                         "mem_req": None, "max_rss": None, "cpu_time": None})
+                         "rules": None, "reason": None,
+                         "elapsed": u["elapsed"] if u.get("elapsed") is not None else elapsed, "limit": None,
+                         "cpus": None, "mem_req": None, "max_rss": u.get("max_rss"), "cpu_time": u.get("cpu_time")})
         asks = [(r["cpus"], r["mem_req"], r["limit"]) for r in rows if any((r["cpus"], r["mem_req"], r["limit"]))]
         common = max(set(asks), key=asks.count) if asks else (None, None, None)
         done = sorted(r["elapsed"] for r in rows if r["state"] == "done" and r["elapsed"] is not None)
@@ -470,7 +627,9 @@ class RunState:
             if r["state"] == "queued":
                 waiting[r["reason"] or "waiting"] = waiting.get(r["reason"] or "waiting", 0) + 1
         total, rows = len(rows), [rows[i] for i in order][:max(limit, 0)]
-        return {"rule": rule, "asked": dict(zip(("cpus", "mem", "limit"), common)), "jobs": rows,
+        waits = sorted(self.waits[ext] for ext, _ in self.ids_for(rule) if ext in self.waits)
+        waited = {"typical": _median(waits), "longest": waits[-1], "n": len(waits)} if waits else None
+        return {"rule": rule, "asked": dict(zip(("cpus", "mem", "limit"), common)), "jobs": rows, "waited": waited,
                 "rows_total": total, "running": summary, "waiting": waiting,
                 "typical": typical, "longest": done[-1] if done else None, "peak": max(peaks) if peaks else None,
                 "eta": eta, "shared": any(r["group"] for r in rows)}

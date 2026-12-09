@@ -4,6 +4,7 @@ import shlex
 import shutil
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -324,3 +325,81 @@ def test_ssh_log_file_with_any_name_is_followed_directly(fake_ssh, tmp_path, ope
 def test_ssh_missing_path_exits_with_a_message(fake_ssh, tmp_path):
     with pytest.raises(SystemExit, match="no such log or folder"):
         RemoteLog(f"ssh://cluster{tmp_path}/nope.out")
+
+
+# ---- files the run's log names, for the shell where the log is --------------------------------------------------
+class _At:
+    def __init__(self, path):
+        self.path = path
+
+
+@pytest.mark.parametrize("log, name, want", [
+    ("/p/run dir/.snakemake/log/x.snakemake.log", "logs/a b.log", "'/p/run dir/logs/a b.log'"),
+    ("/p/run/slurm-1.out", "logs/a.log", "/p/run/logs/a.log"),                 # a console log: its own folder
+    ("/p/run/.snakemake/log/x.snakemake.log", "/abs/a.log", "/abs/a.log"),
+    ("~/proj/.snakemake/log/x.snakemake.log", "logs/it's.log", "~/'proj/logs/it'\"'\"'s.log'"),   # ~ still expands
+    ("/p/.snakemake/log/x.log", "logs/$(touch x);.log", "'/p/logs/$(touch x);.log'"),
+])
+def test_a_file_named_in_the_log_is_found_from_the_runs_folder_and_quoted(log, name, want):
+    from slitherflow.follow import job_file
+    assert job_file(_At(log), name) == want
+    assert job_file(_At(Path(log)) if not log.startswith("~") else _At(log), name) == want
+
+
+def _remote_run(log, events):
+    from slitherflow.livemap import LiveRun
+    from slitherflow.runstate import RunState
+    run = LiveRun(log, RunState({"r"}), "none", {"r"})
+    run.state.apply(events, received=0)
+    return run
+
+
+def test_a_jobs_log_and_benchmark_are_read_over_ssh(fake_ssh, remote_project, opened):
+    from datetime import datetime
+    proj, _ = remote_project                             # "proj dir": a space to quote
+    (proj / "logs").mkdir()
+    (proj / "logs" / "it's a.log").write_text("boom <here>\n")
+    (proj / "b").mkdir()
+    (proj / "b" / "x 1.tsv").write_text("s\tmax_rss\tcpu_time\n4.5\t10\t2\n")
+    log = RemoteLog(f"ssh://cluster{proj}")
+    opened(log)
+    run = _remote_run(log, [{"t": "time", "at": datetime(2026, 12, 4, 12)},
+                            {"t": "files", "job": "1", "log": "logs/it's a.log", "benchmark": "b/x 1.tsv"},
+                            {"t": "start", "job": "1", "rule": "r"}, {"t": "done", "job": "1", "rule": "r"},
+                            {"t": "files", "job": "2", "log": "logs/gone.log", "benchmark": None},
+                            {"t": "start", "job": "2", "rule": "r"}])
+    assert run.joblog("1") == {"path": "logs/it's a.log", "text": "boom <here>\n", "note": None}
+    assert "not there" in run.joblog("2")["note"]                     # the remote exit status comes back
+    d = run.details("r", usage=True)
+    assert next(j for j in d["jobs"] if j["id"] == "1")["max_rss"] == 10 << 20
+
+
+def test_a_jobs_log_under_the_remote_home_keeps_its_tilde(fake_ssh, tmp_path, opened):
+    logs = tmp_path / "home" / "proj dir" / ".snakemake" / "log"
+    logs.mkdir(parents=True)
+    (logs / "r.snakemake.log").write_text("hi\n")
+    (tmp_path / "home" / "proj dir" / "a.log").write_text("from home\n")
+    log = RemoteLog("ssh://h/~/proj%20dir/.snakemake/log/r.snakemake.log")
+    opened(log)
+    run = _remote_run(log, [{"t": "files", "job": "1", "log": "a.log", "benchmark": None},
+                            {"t": "start", "job": "1", "rule": "r"}])
+    assert run.joblog("1")["text"] == "from home\n"
+    sent = shlex.split(fake_ssh.read_text().splitlines()[-1])[-1]       # the command sh -c was given
+    assert "tail -n 80 ~/'proj dir/a.log'" in sent
+
+
+def test_commands_run_at_once_each_get_their_own_output(fake_ssh, remote_project, opened):
+    # the squeue poll and a click's sacct or tail can overlap: neither may read the other's output
+    import threading
+    proj, _ = remote_project
+    log = RemoteLog(f"ssh://cluster{proj}")
+    opened(log)
+    got = {}
+    def one(word):
+        got[word] = log.run(f"sleep 0.3; echo {word}")
+    threads = [threading.Thread(target=one, args=(w,)) for w in ("alpha", "bravo", "charlie")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert got == {"alpha": "alpha\n", "bravo": "bravo\n", "charlie": "charlie\n"}

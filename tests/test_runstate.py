@@ -525,3 +525,184 @@ def test_a_rule_that_outgrew_the_table_is_complete_once_the_run_ends():
 def test_a_run_without_checkpoints_has_not_grown():
     snap = state(LOCAL_RUN, map_rules={"download"}).snapshot(now=T0)
     assert snap["grown"] == 0 and snap["rules"]["download"]["more"] is False
+
+
+# ---- a job's log file, for Why did it fail? -----------------------------------------------------------------
+def test_a_jobs_log_is_the_slurm_log_of_its_latest_attempt_or_its_rules_log():
+    s = RunState({"align"})
+    s.apply([{"t": "files", "job": "5", "log": "logs/align/a.log", "benchmark": None},
+             {"t": "start", "job": "5", "rule": "align"},
+             sub("5", "4100001", "align"), sub("5", "4100002", "align"),
+             {"t": "files", "job": "6", "log": "logs/align/b.log", "benchmark": None},
+             {"t": "start", "job": "6", "rule": "align"}], received=T0)
+    assert s.log_for("4100001") == (True, ".snakemake/slurm_logs/rule_align/4100001.log")
+    assert s.log_for("5") == (True, ".snakemake/slurm_logs/rule_align/4100002.log")   # the latest attempt's
+    assert s.log_for("6") == (True, "logs/align/b.log")                               # run here: the rule's log
+    assert s.log_for("nope") == (False, None) and s.log_for("") == (False, None)
+
+
+def test_a_job_without_a_logged_log_is_known_but_has_no_path():
+    s = RunState({"align"})
+    s.apply([{"t": "start", "job": "7", "rule": "align"}], received=T0)
+    assert s.log_for("7") == (True, None)
+
+
+# ---- benchmark files, for a run without SLURM -------------------------------------------------------------------
+def _benched(n):
+    ev = [{"t": "stats", "counts": {"plots": n}}]
+    for i in range(n):
+        ev += [at(i), {"t": "files", "job": str(i), "log": None, "benchmark": f"bench/{i}.tsv"},
+               {"t": "start", "job": str(i), "rule": "plots"}, at(i + 1), {"t": "done", "job": str(i), "rule": "plots"}]
+    ev += [{"t": "start", "job": "x", "rule": "plots"}, {"t": "files", "job": "x", "log": None, "benchmark": "b/x.tsv"}]
+    s = RunState({"plots"})
+    s.apply(ev, received=T0)
+    return s
+
+
+def test_benchmark_files_of_finished_jobs_newest_first_and_capped():
+    s = _benched(5)
+    assert s.bench_for("plots", 3) == ([("4", "bench/4.tsv"), ("3", "bench/3.tsv"), ("2", "bench/2.tsv")], 5)
+    assert s.bench_for("other", 3) == ([], 0)
+
+
+def test_benchmark_usage_shows_in_a_local_jobs_row():
+    s = _benched(2)
+    d = s.details("plots", {"1": {"elapsed": 58.5, "max_rss": 3 << 30, "cpu_time": 50.0}}, now=T0)
+    row = next(r for r in d["jobs"] if r["id"] == "1")
+    assert (row["elapsed"], row["max_rss"], row["cpu_time"]) == (58.5, 3 << 30, 50.0)
+    assert next(r for r in d["jobs"] if r["id"] == "0")["elapsed"] == 60.0 and d["peak"] == 3 << 30
+
+
+# ---- where the time goes: waiting in the queue ------------------------------------------------------------------
+def q(state, reason=None, elapsed=0, group=None, rules=()):
+    return {"state": state, "group": group, "rules": list(rules), "partial": False, "reason": reason,
+            "slurm_state": "PENDING" if state == "queued" else "RUNNING", "cpus": 1, "mem": None, "limit": 3600,
+            "elapsed": elapsed}
+
+
+def _queued_state():
+    s = RunState({"align", "plots"})
+    s.apply([{"t": "stats", "counts": {"align": 3, "plots": 1}}], received=T0)
+    s.set_queue({}, None, {"queued": 0, "running": 0}, {}, (), now=T0)                 # watching from T0
+    return s
+
+
+def test_pending_reasons_are_summed_over_the_jobs_in_the_queue_now():
+    s = _queued_state()
+    jobs = {"1": q("queued", "Priority"), "2": q("queued", "Resources"), "3": q("queued", "Priority"),
+            "4": q("running"), "5": q("queued")}
+    s.set_queue({}, None, {"queued": 4, "running": 1}, jobs, (), now=T0 + 20)
+    snap = s.snapshot(now=T0 + 20)
+    assert snap["queued_why"] == [["Priority", 2], ["Resources", 1], ["no reason given", 1]]
+    assert sum(n for _, n in snap["queued_why"]) == snap["queued"]
+    s.set_queue({}, None, {"queued": 0, "running": 1}, {"4": q("running")}, (), now=T0 + 40)    # gone: not counted
+    assert s.snapshot(now=T0 + 40)["queued_why"] == []
+    s.set_queue(None, "could not read the SLURM queue")
+    assert s.snapshot(now=T0 + 60)["queued_why"] == []
+
+
+def test_a_jobs_wait_runs_from_its_submission_to_when_squeue_saw_it_start():
+    s = _queued_state()
+    s.apply([sub("1", "900", "align")], received=T0 + 10)
+    s.set_queue({}, None, None, {"900": q("queued", "Priority")}, (), now=T0 + 30)
+    s.set_queue({}, None, None, {"900": q("running", elapsed=20)}, (), now=T0 + 60)    # started at T0 + 40
+    assert s.waits["900"] == 30
+    s.set_queue({}, None, None, {"900": q("running", elapsed=50)}, (), now=T0 + 90)    # the first sighting counts
+    assert s.waits["900"] == 30
+
+
+def test_a_job_never_seen_queued_waited_less_than_an_interval():
+    s = _queued_state()
+    s.apply([sub("1", "901", "align")], received=T0 + 10)
+    s.set_queue({}, None, None, {"901": q("running", elapsed=15)}, (), now=T0 + 30)
+    assert s.waits["901"] == 5
+
+
+def test_jobs_from_before_slitherflow_was_watching_have_no_wait():
+    s = RunState({"align"})
+    s.apply([{"t": "stats", "counts": {"align": 3}}, sub("1", "902", "align"), sub("2", "903", "align")],
+            received=T0)                                 # a log read at startup: submitted who knows when
+    s.set_queue({}, None, None, {"902": q("queued"), "903": q("running", elapsed=5)}, (), now=T0 + 1)
+    s.set_queue({}, None, None, {"902": q("running", elapsed=5)}, (), now=T0 + 30)
+    s.apply([sub("3", "904", "align")], received=T0 + 40)      # caught up late, but it had started an hour ago
+    s.set_queue({}, None, None, {"904": q("running", elapsed=3600)}, (), now=T0 + 60)
+    assert s.waits == {}
+    assert s.snapshot(now=T0 + 60)["time"] == {}
+
+
+def test_typical_wait_and_run_per_rule_go_in_the_snapshot_and_details():
+    s = _queued_state()
+    s.apply([sub("1", "910", "align"), sub("2", "911", "align"), sub("3", "912", "align")], received=T0 + 10)
+    s.set_queue({}, None, None, {e: q("queued") for e in ("910", "911", "912")}, (), now=T0 + 20)
+    s.set_queue({}, None, None, {"910": q("running", elapsed=10), "911": q("running", elapsed=0),
+                                 "912": q("queued")}, (), now=T0 + 50)     # waited 30 and 40
+    s.apply([{"t": "done", "job": "1", "rule": "align"}], received=T0 + 140)            # ran 100
+    s.set_queue({}, None, None, {"911": q("running", elapsed=60), "912": q("running", elapsed=0)}, (), now=T0 + 110)
+    assert s.waits == {"910": 30, "911": 40, "912": 100}
+    t = s.snapshot(now=T0 + 110)["time"]["align"]
+    assert t == {"wait": 40, "run": 60, "n": 3}                      # runs: 100, 60 so far, 0 so far
+    d = s.details("align", None, now=T0 + 110)
+    assert d["waited"] == {"typical": 40, "longest": 100, "n": 3}
+    assert s.details("plots", None, now=T0 + 110)["waited"] is None
+
+
+def test_a_group_jobs_wait_counts_for_each_of_its_rules():
+    s = _queued_state()
+    s.apply([{"t": "submitted", "job": "aaaa-1", "external": "920",
+              "log": ".snakemake/slurm_logs/group_g_align_plots/920.log"}], received=T0 + 10)
+    s.set_queue({}, None, None, {"920": q("queued", group="g", rules=["align", "plots"])}, (), now=T0 + 20)
+    s.set_queue({}, None, None, {"920": q("running", elapsed=5, group="g", rules=["align", "plots"])}, (),
+                now=T0 + 50)
+    t = s.snapshot(now=T0 + 50)["time"]
+    assert t["align"]["wait"] == t["plots"]["wait"] == 35
+
+
+# ---- the tuning report ------------------------------------------------------------------------------------------
+from slitherflow.runstate import tune, suggest_mem_mb, suggest_runtime_min    # noqa: E402
+
+MiB, GiB = 1 << 20, 1 << 30
+
+
+def test_suggested_memory_is_three_times_the_peak_rounded_up():
+    assert suggest_mem_mb(None) is None
+    assert suggest_mem_mb(10 * MiB) == 256                       # never below 256 MB
+    assert suggest_mem_mb(200 * MiB) == 768                      # 600 -> the next 256 MB
+    assert suggest_mem_mb(int(2.2 * GiB)) == 7168                # 6.6 GB -> the next GB
+    assert suggest_mem_mb(10 * GiB) == 32768                     # 30 GB -> the next 4 GB
+
+
+def test_suggested_runtime_is_twice_the_longest_rounded_up():
+    assert suggest_runtime_min(None) is None
+    assert suggest_runtime_min(20) == 5 and suggest_runtime_min(700) == 25          # minutes: the next 5
+    assert suggest_runtime_min(3 * 3600) == 360 and suggest_runtime_min(2 * 3600 + 60) == 270     # the next 30
+    assert suggest_runtime_min(5 * 3600) == 600                                      # over 6 h: the next hour
+
+
+def test_a_tuning_row_from_finished_jobs():
+    jobs = [{"elapsed": 600, "max_rss": 2 * GiB, "cpu_time": 2400, "cpus": 8, "mem_req": 32 * GiB, "limit": 14400},
+            {"elapsed": 1200, "max_rss": 3 * GiB, "cpu_time": 4800, "cpus": 8, "mem_req": 32 * GiB, "limit": 14400},
+            {"elapsed": 900, "max_rss": None, "cpu_time": None, "cpus": 8, "mem_req": 32 * GiB, "limit": 14400}]
+    row = tune("align", 40, jobs, wait=95)
+    assert row == {"rule": "align", "done": 40, "sampled": 3, "asked": {"cpus": 8, "mem": 32 * GiB, "limit": 14400},
+                   "peak": 3 * GiB, "longest": 1200, "typical": 900, "cpu_eff": 0.5, "wait": 95,
+                   "mem_mb": 9216, "runtime": 40, "flag": "over"}     # 32 GB asked, more than 5x the 3 GB peak
+    tight = tune("a", 1, [{"elapsed": 60, "max_rss": 3 * GiB, "cpu_time": None, "cpus": 1, "mem_req": 4 * GiB,
+                           "limit": None}])
+    assert tight["flag"] == "tight" and tight["cpu_eff"] is None and tight["wait"] is None
+    assert tune("a", 1, [{"elapsed": 60, "max_rss": 1 * GiB, "cpu_time": None, "cpus": 1, "mem_req": 3 * GiB,
+                          "limit": None}])["flag"] is None
+
+
+def test_the_tuning_sample_is_each_rules_latest_finished_jobs_last_attempt_only():
+    s = RunState({"align"})
+    ev = [{"t": "stats", "counts": {"align": 40, "plots": 2}}]
+    for i in range(40):
+        ev += [sub(str(i), str(5000 + i), "align"), at(i), {"t": "done", "job": str(i), "rule": "align"}]
+    ev += [sub("p", "6000", "plots"), sub("p", "6001", "plots"), at(50), {"t": "done", "job": "p", "rule": "plots"},
+           sub("q", "6002", "plots")]                                        # still running: not a sample
+    ev += [{"t": "submitted", "job": "aaaa-1", "external": "7000",
+            "log": ".snakemake/slurm_logs/group_g_align_plots/7000.log"}]   # a group job: the whole group's figures
+    s.apply(ev, received=T0)
+    got = s.tuning_ids(30, 2000)
+    assert got["align"] == [str(5000 + i) for i in range(39, 9, -1)] and got["plots"] == ["6001"]
+    assert sum(map(len, s.tuning_ids(30, 20).values())) <= 20                  # a cap over all the rules
