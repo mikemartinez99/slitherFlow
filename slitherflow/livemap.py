@@ -1146,8 +1146,9 @@ __LABELS__
   const Q = {}, ticks = [], drawn = [];
   const stateUrl = () => { const q = Object.keys(Q).filter(k => Q[k] != null)
     .map(k => `${k}=${encodeURIComponent(Q[k])}`).join("&"); return q ? "state?" + q : "state"; };
-  const forget = () => { prev = null; };          // the next snapshot is not news: no tokens for what changed
   let asked = 0, answered = 0;
+  // the next snapshot is not news (no tokens for what changed), nor is an answer already on its way
+  const forget = () => { prev = null; answered = asked + 1; };
   const ask = async () => {                        // a poll, or at once (a scrub): a later answer wins
     const n = ++asked;
     let lost = null;
@@ -1185,14 +1186,14 @@ REPLAY_JS = """
     @media print { #sf-timeline { display: none; } }`;
   const replayBar = end => {
     document.head.append(Object.assign(document.createElement("style"), {textContent: REPLAY_CSS}));
-    document.documentElement.classList.add("sf-replay");
+    document.body.classList.add("sf-replay");       // not <html>: the theme button sets its class
     // the speeds offered, and one that plays the whole run in about a minute (the first choice)
     const nice = x => { const p = 10 ** Math.floor(Math.log10(x)); return Math.round(x / p * 2) / 2 * p; };
     const fit = end > 0 ? Math.max(1, nice(end / 60)) : 60, speeds = [...new Set([10, 60, 600, 3600, 36000, fit])]
-      .sort((a, b) => a - b), step = Math.max(1, Math.round(end / 500));
+      .sort((a, b) => a - b), step = Math.max(1, Math.round(end / 500)), top = Math.ceil(end / step) * step;
     const bar = document.createElement("div");
     bar.id = "sf-timeline";
-    bar.innerHTML = `<button type="button" class="play"></button><input type="range" min="0" max="${end}"
+    bar.innerHTML = `<button type="button" class="play"></button><input type="range" min="0" max="${top}"
       step="${step}" value="0" aria-label="Time in the log"><span class="when"></span><select aria-label="Speed"
       title="How fast the log plays: 60× is a minute of the run each second">${speeds.map(s => `<option value="${s}"${
       s === fit ? " selected" : ""}>${s.toLocaleString("en")}×${s === fit ? " (all in a minute)" : ""}</option>`)

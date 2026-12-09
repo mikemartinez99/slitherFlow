@@ -84,7 +84,7 @@ slitherflow live my-pipeline_subway.yaml --log latest --replay
 
 The box says it is a replay; its time and estimate are the log's, as they stood at that point. Nothing asks `squeue` in a replay (there is no record of the queue's past), so nothing shows as queued: a job runs from the log's `rule` block to its end, and on a SLURM run whose log has no rule blocks the box counts jobs submitted and not yet finished, as live does without `squeue`. There is no Details either, since it asks the cluster about jobs as they are now.
 
-Moving about a long log is quick: the replay keeps the run's state every so often through the log and starts from the nearest one. On a made-up log of 80,000 jobs (15 MB), reading it took about 8 seconds and the saved states about 170 MB of memory; a jump took under a tenth of a second.
+Moving about a long log is quick: the replay keeps the run's state every so often through the log and starts from the nearest one. On a made-up log of 80,000 jobs (15 MB), reading it took about 9 seconds and the saved states about 200 MB of memory; a jump took about a tenth of a second. With 10,000 jobs, a jump took about 13 milliseconds. Dots run for a step of at most 40 finished jobs, so on a big run played in a minute they only show at a slower speed.
 
 ## Following a controller job's log
 
