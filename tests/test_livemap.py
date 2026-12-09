@@ -685,3 +685,24 @@ def test_notify_is_on_the_live_page_only(project):
     page = live_page(m, project, sources, geometry(m, sources))
     assert 'tool("sf-notify", "Notify"' in page and "<dt>Notify</dt>" in page
     assert "sf-notify" not in m.html(project, sources)
+
+
+# ---- Follow --------------------------------------------------------------------------------------------------
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_follow_moves_the_view_only_when_the_running_stations_leave_its_middle(tmp_path):
+    view = {"x": 0, "y": 0, "w": 1000, "h": 500}
+    def to(*boxes):
+        return json.loads(_node(tmp_path, f"process.stdout.write(JSON.stringify(sfFollow({json.dumps(view)}, {json.dumps(boxes)})));"))
+    assert to() is None                                           # nothing running or queued: stay
+    assert to([480, 240, 520, 260]) is None
+    assert to([190, 240, 230, 260], [770, 90, 810, 130]) is None  # centre (500, 175): the middle 60% is 200-800, 100-400
+    assert to([880, 240, 920, 260]) == {"x": 400, "y": 0}         # too far right: centred on it, same size
+    assert to([480, 40, 520, 60]) == {"x": 0, "y": -200}          # too far up
+    assert to([1480, 240, 1520, 260], [1680, 440, 1720, 460]) == {"x": 1100, "y": 100}    # out of sight: their middle
+
+
+def test_follow_is_on_the_live_page_only(project):
+    m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
+    page = live_page(m, project, sources, geometry(m, sources))
+    assert 'tool("sf-follow", "Follow"' in page and "<dt>Follow</dt>" in page
+    assert "sf-follow" not in m.html(project, sources)

@@ -72,6 +72,10 @@ The tab's title shows how far the run is, for example `38% · My pipeline`. It g
 
 **Notify**, at the foot of the box, turns on browser notifications: one when more jobs have failed, naming the station if it is on the map, and one when the run ends. The browser asks your permission the first time. If it refuses, the button stays off and its tooltip says why; allow notifications for the page in the browser's site settings and click it again. The choice is remembered for next time. You are not told about what had already happened when you opened the page.
 
+## Following the action
+
+On a big map, zoom in until the labels are readable and click **Follow**, at the foot of the box. After each update the view then glides to the stations with jobs running or failed (or queued, when nothing is running), keeping your zoom; it moves only once their centre has left the middle of the view. With "reduce motion" set on your computer it jumps instead of gliding. Moving the map yourself (a click or drag on it, scrolling, or the arrow, zoom and `0` keys) turns Follow off; the **+**, **−** and **Fit** buttons don't, so you can change the zoom while following. Follow starts off each time the page is opened.
+
 ## Following a controller job's log
 
 If you run Snakemake itself as a cluster job, give `--log` the console log of that job (the file its output goes to) instead of Snakemake's own. These repeat every message with a prefix such as `INFO:snakemake.logging:`; slitherFlow ignores the repeats, so both kinds of log work.

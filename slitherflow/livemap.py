@@ -387,6 +387,8 @@ LIVE_HELP = """  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued
   <dt>Notify</dt><dd>The tab's title shows how far the run is, with &#10007; once a job has failed and &#10003; when
                    the run has finished cleanly. With <b>Notify</b> on, the browser also tells you when a job fails
                    and when the run ends; it asks your permission first</dd>
+  <dt>Follow</dt><dd>With <b>Follow</b> on, the view moves to keep the stations with jobs running in sight, at the
+                   zoom you chose. Dragging, scrolling or a key that moves the map turns it off</dd>
 """
 
 # The --html page's words that the live page changes: a station's panel shows its jobs, and its code only on asking
@@ -660,6 +662,16 @@ const sfNews = (prev, snap, names) => {
     out.push({title: {finished: "The run finished", failed: "The run failed", stopped: "The run was stopped"}[snap.ended]
                      || "The run ended", body: jobs + (snap.failed ? ` · ${snap.failed} failed` : "")});
   return out;
+};
+// Follow: where the view {x, y, w, h} (map units) should go to keep the stations in `boxes` in sight, as its new
+// top-left corner {x, y}: centred on them, once their centre has left the middle 60% of the view across or down.
+// null: stay
+const sfFollow = (view, boxes) => {
+  if (!boxes.length) return null;
+  const cx = (Math.min(...boxes.map(b => b[0])) + Math.max(...boxes.map(b => b[2]))) / 2;
+  const cy = (Math.min(...boxes.map(b => b[1])) + Math.max(...boxes.map(b => b[3]))) / 2;
+  const mid = (c, from, size) => c >= from + 0.2 * size && c <= from + 0.8 * size;
+  return mid(cx, view.x, view.w) && mid(cy, view.y, view.h) ? null : {x: cx - view.w / 2, y: cy - view.h / 2};
 };
 """
 
@@ -974,6 +986,43 @@ __LABELS__
       new Notification(n.title, {body: n.body}).onclick = () => focus();
     } catch (e) {}
   };
+  // Follow: after each snapshot the view glides to where jobs are running (else queued), at the zoom it has. The
+  // viewer moving the map turns it off
+  let follow = false, gliding = 0, stuck = "";
+  const followButton = tool("sf-follow", "Follow", "Keep the stations with jobs running in view", () => setFollow(!follow));
+  const setFollow = on => {
+    follow = on;
+    followButton.classList.toggle("on", on);
+    followButton.setAttribute("aria-pressed", on);
+    cancelAnimationFrame(gliding);
+    stuck = "";
+    track();
+  };
+  const track = () => {
+    if (!follow || !V) return;
+    const ranked = min => Object.keys(S).filter(r => S[r].rank >= min).flatMap(r => G.stations[r].boxes);
+    const [x, y, w, h] = svg.getAttribute("viewBox").split(/[ ,]+/).map(Number);
+    const to = sfFollow({x, y, w, h}, ranked(2).length ? ranked(2) : ranked(1));
+    // at the map's edge the view can't reach its place: having tried once, don't glide on the spot at every snapshot
+    if (!to || stuck === [to.x, to.y, svg.getAttribute("viewBox")].join()) return;
+    cancelAnimationFrame(gliding);
+    const scale = mapBox.clientWidth / w, t0 = performance.now();
+    const step = now => {
+      const t = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : Math.min(1, (now - t0) / 400);
+      const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      V.view(scale, x + (to.x - x) * e, y + (to.y - y) * e);
+      if (t < 1) gliding = requestAnimationFrame(step);
+      else stuck = [to.x, to.y, svg.getAttribute("viewBox")].join();
+    };
+    step(t0);                                      // (no motion wanted: this one step is the whole move)
+  };
+  const letGo = () => { if (follow) setFollow(false); };
+  mapBox.addEventListener("pointerdown", letGo);
+  mapBox.addEventListener("wheel", letGo, {passive: true});
+  document.addEventListener("keydown", e => {      // the keys that move the map (see the page's own handler)
+    if (e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest("#panel, #help"))) return;
+    if (e.key.startsWith("Arrow") || "+=-_0".includes(e.key)) letGo();
+  });
   let prev = null, last = null;
   const draw = snap => {
     const started = snap.total > 0;                // before the Job stats table, every station is waiting
@@ -989,6 +1038,7 @@ __LABELS__
     tell(prev, snap);
     prev = snap;
     place();
+    track();
     relabel();
     drawGroups(snap);
     counts(snap);
