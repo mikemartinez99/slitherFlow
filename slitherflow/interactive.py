@@ -671,33 +671,6 @@ __PANELS__
     vb.y -= dy * vb.h / r.height;
     apply();
   }
-  // Momentum: a drag or a pinch still moving when it ends glides on, slowing down, unless the viewer asks for
-  // less motion. Anything else the viewer does stops it.
-  // speed falls to 1/e in 250 ms for a pan, 125 ms for a zoom (drifting scale is the more unsettling)
-  const calm = matchMedia("(prefers-reduced-motion: reduce)"), FRICTION = 0.004, ZOOM_FRICTION = 0.008;
-  let glide = null;
-  function stopGlide() { if (glide) cancelAnimationFrame(glide); glide = null; }
-  function startGlide(pan, vx, vy, cx, cy) {             // pan: px/ms; zoom: log of the scale per ms, at (cx, cy)
-    stopGlide();
-    if (calm.matches) return;
-    let last = performance.now();
-    const step = now => {
-      const dt = Math.min(now - last, 50), before = `${vb.x} ${vb.y} ${vb.w}`;
-      last = now;
-      if (pan) panBy(vx * dt, vy * dt); else zoomAt(cx, cy, Math.exp(vx * dt));
-      const k = Math.exp(-(pan ? FRICTION : ZOOM_FRICTION) * dt);
-      vx *= k; vy *= k;
-      const moving = pan ? Math.hypot(vx, vy) > 0.02 : Math.abs(vx) > 0.00005;
-      glide = moving && `${vb.x} ${vb.y} ${vb.w}` !== before ? requestAnimationFrame(step) : null;  // or at an edge
-    };
-    glide = requestAnimationFrame(step);
-  }
-  function rate(track, now) {                            // the change per ms over the last 100 ms, if still moving
-    const recent = track.filter(p => now - p.t < 100);
-    if (recent.length < 2 || now - recent[recent.length - 1].t > 50) return null;
-    const a = recent[0], b = recent[recent.length - 1], dt = Math.max(b.t - a.t, 1);
-    return {x: (b.x - a.x) / dt, y: (b.y - a.y) / dt};
-  }
   function narrowest() {                                 // the viewBox width at the closest zoom
     return Math.min(fit.w / MAX_ZOOM, map.clientWidth / MAX_SCALE);
   }
@@ -749,29 +722,16 @@ __PANELS__
     zoomAt(e.clientX, e.clientY, e.scale / gesture);
     gesture = e.scale;
   });
-  document.getElementById("zoom-in").addEventListener("click", e => { e.stopPropagation(); stopGlide(); zoomCentre(1.5); });
-  document.getElementById("zoom-out").addEventListener("click", e => { e.stopPropagation(); stopGlide(); zoomCentre(1 / 1.5); });
-  document.getElementById("zoom-fit").addEventListener("click", e => { e.stopPropagation(); stopGlide(); reset(); });
-  let wheelZoom = [], wheelEnd = null;
+  document.getElementById("zoom-in").addEventListener("click", e => { e.stopPropagation(); zoomCentre(1.5); });
+  document.getElementById("zoom-out").addEventListener("click", e => { e.stopPropagation(); zoomCentre(1 / 1.5); });
+  document.getElementById("zoom-fit").addEventListener("click", e => { e.stopPropagation(); reset(); });
   map.addEventListener("wheel", e => {
     if (e.target.closest("#help")) return;
     e.preventDefault();
-    stopGlide();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? map.clientHeight : 1;
     if (e.ctrlKey || e.metaKey) {                        // a trackpad pinch arrives as ctrl + wheel
       const step = Math.max(-0.5, Math.min(0.5, -e.deltaY * unit * 0.01));   // a mouse notch: at most x1.65
       zoomAt(e.clientX, e.clientY, Math.exp(step));
-      const now = performance.now();                     // a pinch that stops while still moving glides on
-      wheelZoom = wheelZoom.filter(p => now - p.t < 100);
-      wheelZoom.push({t: now, x: (wheelZoom.length ? wheelZoom[wheelZoom.length - 1].x : 0) + step, y: 0});
-      clearTimeout(wheelEnd);
-      const cx = e.clientX, cy = e.clientY;
-      if (e.deltaMode === 0 && wheelZoom.length > 2)      // a trackpad, not a mouse's notches
-        wheelEnd = setTimeout(() => {
-          const v = rate(wheelZoom, performance.now() - 40);
-          wheelZoom = [];
-          if (v) startGlide(false, v.x * 0.3, 0, cx, cy);
-        }, 40);
     }
     else {
       if (!pinned) hide();
@@ -781,13 +741,11 @@ __PANELS__
   map.addEventListener("dblclick", e => {
     if (e.target.closest("#zoom, #help")) return;
     e.preventDefault();
-    stopGlide();
     zoomAt(e.clientX, e.clientY, e.shiftKey ? 1 / 2 : 2);
   });
   // Dragging with a mouse, a pen or one finger pans; two fingers pinch to zoom
-  let dragged = false, pinch = null, track = [], pinchTrack = [];
+  let dragged = false, pinch = null;
   map.addEventListener("pointerdown", e => {
-    stopGlide();
     dragged = false;                                   // a touch drag isn't followed by a click to clear it
     if (e.target.closest("#zoom") || (e.pointerType === "mouse" && e.button !== 0)) return;
     pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
@@ -811,34 +769,16 @@ __PANELS__
         if (!pinned) hide();
       }
       panBy(now.x - last.x, now.y - last.y);
-      const t = performance.now();
-      track = track.filter(p => t - p.t < 100);
-      track.push({t, x: now.x, y: now.y});
     }
     pointers.set(e.pointerId, now);
     if (pointers.size === 2 && pinch) {
       const [a, b] = [...pointers.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
       dragged = true;
       zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / pinch);
-      const t = performance.now();
-      pinchTrack = pinchTrack.filter(p => t - p.t < 100);
-      pinchTrack.push({t, x: Math.log(d), y: 0, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2});
       pinch = d;
     }
   });
   function lift(e) {
-    const now = performance.now();
-    if (pointers.has(e.pointerId) && e.type === "pointerup") {
-      if (pointers.size === 1 && dragged && track.length) {
-        const v = rate(track, now);
-        if (v && Math.hypot(v.x, v.y) > 0.3) startGlide(true, v.x, v.y);
-      } else if (pointers.size === 2 && pinchTrack.length) {
-        const v = rate(pinchTrack, now), p = pinchTrack[pinchTrack.length - 1];
-        if (v && Math.abs(v.x) > 0.0003) startGlide(false, v.x * 0.5, 0, p.cx, p.cy);
-      }
-    }
-    if (pointers.size <= 2) pinchTrack = [];
-    if (pointers.size <= 1) track = [];
     pointers.delete(e.pointerId);
     if (pointers.size < 2) pinch = null;
     if (!pointers.size) map.classList.remove("dragging");
@@ -851,7 +791,6 @@ __PANELS__
   }, true);
   document.addEventListener("keydown", e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    stopGlide();
     if (e.key === "?") { toggleHelp(); return; }
     if (e.target.closest && e.target.closest("#panel, #help")) return;
     if (e.key === "+" || e.key === "=") zoomCentre(1.5);
