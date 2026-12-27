@@ -18,7 +18,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from .follow import TIMEOUT, LocalLog, job_file, open_log
+from .follow import TIMEOUT, LocalLog, open_log
 from .interactive import match_rules, rule_sources
 from .maps import draw, load_spec
 from .style import THEME_ROLES, THEMES
@@ -112,6 +112,7 @@ def _nearest(pts, box):
     return best[0], at
 
 
+QUIET = 3                                     # seconds with nothing new before a held log message is read as it is
 MAX_IDS, USAGE_TTL = 200, 60                  # sacct: one call of 200 jobs at most, kept a minute
 JOBLOG_LINES, JOBLOG_BYTES = 80, 16384        # the end of a failed job's log, on asking
 TUNING_PER_RULE, TUNING_MAX, TUNING_TTL = 30, 2000, 300     # the tuning report: a sample per rule, kept 5 minutes
@@ -138,6 +139,7 @@ class LiveRun:
         # once; one over ssh comes in pieces, so it is caught up at the first read that comes back empty
         self.state.late = max(60, 2 * self.queue_interval)
         self._had_data = False
+        self._now, self._data_at = -math.inf, None       # the latest step, and the latest that read something
         if not isinstance(source, LocalLog):
             self.state.watching = math.inf
         self._make_scheduler(None)
@@ -150,8 +152,15 @@ class LiveRun:
     def step(self, now=None):
         now = time.time() if now is None else now
         with self.lock:
+            if 0 <= self._now - now < 1:                 # a coarse clock (Windows: 16 ms) can stand still between two
+                now = math.nextafter(self._now, math.inf)    # steps; what a later one reads must count as later
+            self._now = now
             data = self.source.read()
             events = self.reader.feed(data) if data else []
+            if data:
+                self._data_at = now
+            elif self._data_at is not None and now - self._data_at >= QUIET and not self.source.status:
+                events = self.reader.release()           # no more is coming for now: not in the middle of a message
             had = self.state.slurm_run_id
             self.state.apply(events, now)
             if self.state.watching is None and isinstance(self.source, LocalLog):    # read whole: what comes next is new
@@ -199,8 +208,8 @@ class LiveRun:
         return d
 
     def _read_benchmarks(self, jobs):
-        """{job: usage} from [(job, benchmark file)], read in one command where the run is."""
-        got = read_benchmarks(self.source.run, [job_file(self.source, path) for _, path in jobs])
+        """{job: usage} from [(job, benchmark file)], read in one go where the run is."""
+        got = read_benchmarks(self.source.ends, [path for _, path in jobs])
         return {job: u for (job, _), u in zip(jobs, got) if u}
 
     def _fetch_usage(self, rule, scheduler, ids, now, fetch=None):
@@ -296,19 +305,16 @@ class LiveRun:
             return None
         if not path:
             return {"path": None, "text": "", "note": "the run's log names no log file for this job"}
-        q = job_file(self.source, path)
         note = None
         try:
-            text = self.source.run(f"test -r {q} || exit 3; tail -n {JOBLOG_LINES} {q} | tail -c {JOBLOG_BYTES}")
-        except subprocess.CalledProcessError as e:
-            text = ""
-            note = "the log file is not there (yet), or cannot be read" if e.returncode == 3 else \
-                "could not read the log: " + _why(e).replace("squeue", "tail")
+            text = self.source.tail(path, JOBLOG_LINES, JOBLOG_BYTES)
+            if text is None:
+                text, note = "", "the log file is not there (yet), or cannot be read"
         except FAILURES as e:
             text, note = "", "could not read the log: " + _why(e).replace("squeue", "tail")
         if note is None and len(text.encode("utf-8")) >= JOBLOG_BYTES:
             note = "only its last 16 KB"
-        return {"path": path, "text": text, "note": note}
+        return {"path": path, "text": text.replace("\r\n", "\n"), "note": note}
 
     def snapshot(self, now=None, w=None):
         with self.lock:
@@ -346,6 +352,9 @@ class LiveRun:
 def make_live_handler(page, run):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            host = self.headers.get("Host", "").rsplit(":", 1)[0].lower()
+            if host not in ("127.0.0.1", "localhost"):   # another site's name pointed at this computer (DNS rebinding)
+                return self.send_error(403)
             url = urlparse(self.path)
             if url.path == "/":
                 self._send("text/html; charset=utf-8", page)

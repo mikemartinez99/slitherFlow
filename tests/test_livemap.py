@@ -12,7 +12,7 @@ import pytest
 
 import slitherflow
 from conftest import DATA
-from runlogs import LOCAL_RUN, SLURM_RUN
+from runlogs import LOCAL_RUN, SLURM_MESSAGES, SLURM_RUN
 from slitherflow.follow import LocalLog
 from slitherflow.livemap import LiveRun, start_live_server
 from slitherflow.runstate import RunState
@@ -232,6 +232,59 @@ def test_state_from_a_log_written_before_the_page_opened(tmp_path):   # Review F
         srv.server_close()
 
 
+def test_only_requests_to_this_computer_by_name_are_answered(tmp_path):      # not a site's own name: DNS rebinding
+    run = LiveRun(LocalLog(tmp_path / "run.log"), RunState(set()), "none", set())
+    srv, url = _serve(run)
+    port = srv.server_address[1]
+
+    def ask(host, path):
+        return urllib.request.urlopen(urllib.request.Request(url + path, headers={"Host": host})).status
+    try:
+        for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"LOCALHOST:{port}", "localhost"):
+            assert ask(host, "/state") == 200
+        for host in (f"evil.example:{port}", "evil.example", "localhost.evil.example", f"127.0.0.1.evil.example:{port}", ""):
+            for path in ("/", "/state", "/joblog?id=1", "/snapshot.html"):
+                with pytest.raises(urllib.error.HTTPError) as e:
+                    ask(host, path)
+                assert e.value.code == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_log_with_only_prefixed_lines_ends_once_it_is_quiet(tmp_path):
+    p = tmp_path / "run.log"
+    only = "".join(f"INFO:snakemake.logging:{m}\n" for m in SLURM_MESSAGES)
+    p.write_text(only)
+    source = LocalLog(p)
+    run = LiveRun(source, RunState({"merge"}), "none", {"merge"})
+    run.step(1000)
+    run.step(1002)
+    assert run.snapshot(1002)["ended"] is None               # its last message may yet have a plain twin
+    source.status = "lost the connection"
+    run.step(1010)
+    assert run.snapshot(1010)["ended"] is None               # nor is a lost connection the log being quiet
+    source.status = None
+    run.step(1011)
+    assert run.snapshot(1011)["ended"] == "finished"
+
+
+def test_a_plain_twin_that_comes_a_little_later_is_not_counted_twice(tmp_path):
+    p = tmp_path / "run.log"
+    source = LocalLog(p)
+    run, seen = LiveRun(source, RunState({"x"}), "none", {"x"}), []
+    apply = run.state.apply
+    run.state.apply = lambda events, received: seen.extend(events) or apply(events, received)
+    p.write_text("INFO:snakemake.logging:Finished jobid: 3 (Rule: x)\n")
+    run.step(1000)
+    run.step(1001)
+    with open(p, "a") as f:
+        f.write("Finished jobid: 3 (Rule: x)\n")
+    run.step(1002)
+    run.step(1010)
+    assert [e["t"] for e in seen] == ["done"]
+
+
 def test_a_slow_squeue_does_not_hold_up_the_page(tmp_path):            # Review Focus 4
     log = tmp_path / "run.log"
     log.write_text(SLURM_RUN)
@@ -343,6 +396,9 @@ def _details_run(tmp_path, kind="slurm", run_cmd=None, log=DETAILS_LOG):
         calls.append(cmd)
         return run_cmd(cmd) if run_cmd else (SACCT_OUT if cmd.startswith("sacct") else "")
     source.run = fake
+    ends, tail = source.ends, source.tail                # reading the files the log names counts too
+    source.ends = lambda paths: calls.append(paths) or ends(paths)
+    source.tail = lambda *args: calls.append(args) or tail(*args)
     run = LiveRun(source, RunState({"align"}), kind, {"align"})
     run.step(time.time())
     return run, calls
@@ -765,22 +821,22 @@ ODD = "logs/it's $(touch pwned); x.log"
 JOBLOG_LOG = DETAILS_LOG.replace("(log: .snakemake/slurm_logs/rule_align/600.log)", f"(log: {ODD})")
 
 
-def _joblog_run(tmp_path, run_cmd=None):
-    run, calls = _details_run(tmp_path, log=JOBLOG_LOG, run_cmd=run_cmd)
-    if run_cmd is None:                                  # the real shell, to show the path is quoted
-        real = LocalLog(tmp_path / "run.log").run
-        run.source.run = lambda cmd: calls.append(cmd) or (real(cmd) if "tail" in cmd else "")
-    return run, calls
+def _joblog_run(tmp_path, tail=None):
+    """A run with a job whose log is ODD, and the paths of the job logs read so far."""
+    run, _ = _details_run(tmp_path, log=JOBLOG_LOG, run_cmd=lambda cmd: "")
+    real, read = tail or run.source.tail, []
+    run.source.tail = lambda path, lines, size: read.append(path) or real(path, lines, size)
+    return run, read
 
 
-def test_a_jobs_log_is_read_with_tail_from_the_path_the_log_named(tmp_path):
+def test_the_end_of_a_jobs_log_is_read_from_the_path_the_log_named(tmp_path):
     (tmp_path / "logs").mkdir()
     (tmp_path / ODD).write_text("".join(f"line {i}\n" for i in range(200)))
-    run, calls = _joblog_run(tmp_path)
+    run, read = _joblog_run(tmp_path)
     got = run.joblog("600")
     assert got["path"] == ODD and got["note"] is None
     assert got["text"].splitlines() == [f"line {i}" for i in range(120, 200)]          # the last 80 lines
-    assert not (tmp_path / "pwned").exists() and len(calls) == 1 and calls[0].count("tail") == 2
+    assert read == [ODD]
     assert run.joblog("1") == got                        # by Snakemake's job id too
 
 
@@ -791,13 +847,21 @@ def test_a_jobs_log_is_cut_to_16_kb(tmp_path):
     assert len(got["text"].encode()) <= 16384 and "16 KB" in got["note"]
 
 
+def test_a_jobs_log_with_windows_line_endings(tmp_path):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / ODD).write_bytes(b"one\r\ntwo\r\n")
+    assert _joblog_run(tmp_path)[0].joblog("600") == {"path": ODD, "text": "one\ntwo\n", "note": None}
+    (tmp_path / ODD).write_bytes((b"x" * 1000 + b"\r\n") * 80)
+    assert "16 KB" in _joblog_run(tmp_path)[0].joblog("600")["note"]
+
+
 def test_a_missing_job_log_is_a_note(tmp_path):
     got = _joblog_run(tmp_path)[0].joblog("600")
     assert got["text"] == "" and "not there" in got["note"]
 
 
 def test_an_unknown_job_is_404_and_runs_nothing(tmp_path):
-    run, calls = _joblog_run(tmp_path)
+    run, read = _joblog_run(tmp_path)
     assert run.joblog("999") is None and run.joblog("600; rm -rf /") is None
     srv, url = _serve(run)
     try:
@@ -808,18 +872,17 @@ def test_an_unknown_job_is_404_and_runs_nothing(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
-    assert calls == []
+    assert read == []
 
 
 def test_a_hanging_tail_does_not_hold_up_state(tmp_path):
     started, release = threading.Event(), threading.Event()
 
-    def hang(cmd):
-        if "tail" in cmd:
-            started.set()
-            release.wait(10)
+    def hang(path, lines, size):
+        started.set()
+        release.wait(10)
         return ""
-    run, _ = _joblog_run(tmp_path, run_cmd=hang)
+    run, _ = _joblog_run(tmp_path, tail=hang)
     srv, url = _serve(run)
     t = threading.Thread(target=lambda: urllib.request.urlopen(url + "/joblog?id=600").read(), daemon=True)
     try:
@@ -839,13 +902,13 @@ def test_a_hanging_tail_does_not_hold_up_state(tmp_path):
 def test_joblog_over_http(tmp_path):
     (tmp_path / "logs").mkdir()
     (tmp_path / ODD).write_text("Traceback <module>\nMemoryError\n")
-    run, calls = _joblog_run(tmp_path)
+    run, read = _joblog_run(tmp_path)
     srv, url = _serve(run)
     try:
         for _ in range(2):                               # /state and the queue never read a job's log
             json.load(urllib.request.urlopen(url + "/state"))
             run.poll_queue()
-        assert not any("tail" in c for c in calls)
+        assert read == []
         got = json.load(urllib.request.urlopen(url + "/joblog?id=600"))
     finally:
         srv.shutdown()
@@ -909,8 +972,8 @@ def _bench_run(tmp_path, n, real=True, files=True):
     p = tmp_path / "run.log"
     p.write_text(_bench_log(n))
     source, calls = LocalLog(p), []
-    shell = source.run
-    source.run = lambda cmd: calls.append(cmd) or (shell(cmd) if real else "")
+    ends = source.ends
+    source.ends = lambda paths: calls.append(paths) or (ends(paths) if real else [[]] * len(paths))
     run = LiveRun(source, RunState({"plots"}), "none", {"plots"})
     run.step(time.time())
     return run, calls
@@ -933,11 +996,11 @@ def test_a_missing_benchmark_file_leaves_its_row_alone(tmp_path):
     assert len(calls) == 1 and all(j["max_rss"] is None for j in d["jobs"]) and d["note"] is None
 
 
-def test_at_most_200_benchmark_files_in_one_command(tmp_path):
+def test_at_most_200_benchmark_files_at_once(tmp_path):
     run, calls = _bench_run(tmp_path, 230, real=False, files=False)
     d = run.details("plots", usage=True)
-    assert len(calls) == 1 and calls[0].count(".tsv") == 200 and d["more"] == 30
-    assert "benchmarks/it'\"'\"'s 229.tsv" in calls[0] and "it'\"'\"'s 29.tsv" not in calls[0]   # the latest 200
+    assert len(calls) == 1 and len(calls[0]) == 200 and d["more"] == 30
+    assert "benchmarks/it's 229.tsv" in calls[0] and "benchmarks/it's 29.tsv" not in calls[0]   # the latest 200
 
 
 def test_a_rule_without_benchmarks_says_what_would_give_its_use(tmp_path):
@@ -961,7 +1024,15 @@ def test_state_and_the_queue_never_read_benchmarks(tmp_path):
 
 
 # ---- where the time goes ---------------------------------------------------------------------------------------
-def test_the_queue_thread_reads_the_log_and_times_the_waits(tmp_path):
+@pytest.fixture(params=["clock", "stopped clock"])
+def clock(request, monkeypatch):
+    """The waits don't depend on the clock moving between two reads: Windows' can stand still for 16 ms."""
+    if request.param == "stopped clock":
+        now = time.time()
+        monkeypatch.setattr(time, "time", lambda: now)
+
+
+def test_the_queue_thread_reads_the_log_and_times_the_waits(tmp_path, clock):
     answers = iter(["", "600|PENDING|1|4G|1:00:00|0:00|Priority|rule_align\n",
                     "600|RUNNING|1|4G|1:00:00|0:00|None|rule_align\n"])
     p = tmp_path / "run.log"
@@ -1122,7 +1193,7 @@ def test_tuning_on_a_local_run_without_benchmarks_runs_nothing(tmp_path):
     assert all(r["peak"] is None and r["longest"] is not None for r in t["rows"])
 
 
-def test_tuning_reads_at_most_400_benchmark_files_in_one_command(tmp_path):
+def test_tuning_reads_at_most_400_benchmark_files_at_once(tmp_path):
     p = tmp_path / "run.log"
     rules = 20
     log = "Job stats:\njob  count\n---  -----\n" + "".join(f"b{k}  30\n" for k in range(rules)) + "total  600\n\n"
@@ -1131,11 +1202,11 @@ def test_tuning_reads_at_most_400_benchmark_files_in_one_command(tmp_path):
                 f"[Fri Dec  4 12:00:05 2026]\nFinished jobid: {n} (Rule: b{n // 30})\n")
     p.write_text(log)
     source, calls = LocalLog(p), []
-    source.run = lambda cmd: calls.append(cmd) or ""
+    source.ends = lambda paths: calls.append(paths) or [[]] * len(paths)
     run = LiveRun(source, RunState(set()), "none", set())
     run.step(time.time())
     t = run.tuning()
-    assert len(calls) == 1 and calls[0].count(".tsv") == 400 and len(calls[0]) < 64 * 1024
+    assert len(calls) == 1 and len(calls[0]) == 400
     assert "first 400 of 600" in t["note"]
     assert len(t["rows"]) == 20 and all(r["longest"] is not None for r in t["rows"])
 
@@ -1185,7 +1256,7 @@ class _Chunks:
         return self.chunks.pop(0).encode() if self.chunks else b""
 
 
-def test_a_log_caught_up_over_several_reads_is_history_until_a_read_comes_back_empty():
+def test_a_log_caught_up_over_several_reads_is_history_until_a_read_comes_back_empty(clock):
     head, _, subs = DETAILS_LOG.partition("Job 1 has")
     one, two = ("Job 1 has" + subs).splitlines(keepends=True)
     answers = iter(["600|PENDING|1|4G|1:00:00|0:00|Priority|rule_align\n",
@@ -1210,11 +1281,11 @@ def test_a_hanging_benchmark_read_does_not_hold_up_state(tmp_path):
     started, release = threading.Event(), threading.Event()
     run, _ = _bench_run(tmp_path, 3, real=False)
 
-    def hang(cmd):
+    def hang(paths):
         started.set()
         release.wait(10)
-        return ""
-    run.source.run = hang
+        return [[]] * len(paths)
+    run.source.ends = hang
     srv, url = _serve(run)
     ts = [threading.Thread(target=lambda: run.details("plots", usage=True), daemon=True),
           threading.Thread(target=run.tuning, daemon=True)]

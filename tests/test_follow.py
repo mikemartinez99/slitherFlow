@@ -4,12 +4,12 @@ import shlex
 import shutil
 import subprocess
 import time
-from pathlib import Path
+from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
 from slitherflow import follow
-from slitherflow.follow import LocalLog, RemoteLog, open_log
+from slitherflow.follow import LocalLog, RemoteLog, job_file, open_log
 
 FAKESSH = os.path.join(os.path.dirname(__file__), "data", "fakessh")
 
@@ -327,12 +327,7 @@ def test_ssh_missing_path_exits_with_a_message(fake_ssh, tmp_path):
         RemoteLog(f"ssh://cluster{tmp_path}/nope.out")
 
 
-# ---- files the run's log names, for the shell where the log is --------------------------------------------------
-class _At:
-    def __init__(self, path):
-        self.path = path
-
-
+# ---- files the run's log names ------------------------------------------------------------------------------------
 @pytest.mark.parametrize("log, name, want", [
     ("/p/run dir/.snakemake/log/x.snakemake.log", "logs/a b.log", "'/p/run dir/logs/a b.log'"),
     ("/p/run/slurm-1.out", "logs/a.log", "/p/run/logs/a.log"),                 # a console log: its own folder
@@ -341,9 +336,44 @@ class _At:
     ("/p/.snakemake/log/x.log", "logs/$(touch x);.log", "'/p/logs/$(touch x);.log'"),
 ])
 def test_a_file_named_in_the_log_is_found_from_the_runs_folder_and_quoted(log, name, want):
-    from slitherflow.follow import job_file
-    assert job_file(_At(log), name) == want
-    assert job_file(_At(Path(log)) if not log.startswith("~") else _At(log), name) == want
+    assert follow._remote(str(job_file(log, name, PurePosixPath))) == want
+
+
+@pytest.mark.parametrize("log, name, want", [
+    (r"C:\proj\.snakemake\log\r.snakemake.log", "logs/a.log", r"C:\proj\logs\a.log"),
+    (r"C:\my proj\console.out", r"logs\a b.log", r"C:\my proj\logs\a b.log"),
+    (r"C:\proj\.snakemake\log\r.snakemake.log", r"D:\scratch\a.log", r"D:\scratch\a.log"),
+    (r".snakemake\log\r.snakemake.log", "logs/a.log", r"logs\a.log"),
+])
+def test_a_file_named_in_a_log_on_windows_is_found_from_the_runs_folder(log, name, want):
+    assert job_file(PureWindowsPath(log), name, PureWindowsPath) == PureWindowsPath(want)
+
+
+def test_a_local_log_reads_the_files_it_names_without_a_shell(tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", None)
+    logs = tmp_path / ".snakemake" / "log"
+    logs.mkdir(parents=True)
+    log = LocalLog(logs / "r.snakemake.log")
+    (tmp_path / "a.log").write_bytes(b"one\ntwo\r\nthree\rstill three\nfour")
+    assert log.tail("a.log", 2, 100) == "three\rstill three\nfour"            # as tail -n: only \n ends a line
+    assert log.tail("a.log", 9, 100) == "one\ntwo\r\nthree\rstill three\nfour"
+    assert log.tail("a.log", 9, 6) == "e\nfour"
+    (tmp_path / "a.log").write_bytes(b"one\ntwo\n")
+    assert log.tail("a.log", 1, 100) == "two\n" and log.tail(str(tmp_path / "a.log"), 1, 100) == "two\n"
+    assert log.tail("gone.log", 1, 100) is None and log.tail(".snakemake", 1, 100) is None
+    (tmp_path / "b.tsv").write_bytes(b"s\tcpu_time\r\n1\t2\r\n3\t4\r\n")
+    (tmp_path / "empty.tsv").write_bytes(b"")
+    assert log.ends(["b.tsv", "gone.tsv", "empty.tsv"]) == [["s\tcpu_time", "3\t4"], [], []]
+
+
+def test_a_remote_log_reads_many_files_in_one_command():
+    log, seen = RemoteLog.__new__(RemoteLog), []             # no connection: only the command it would send
+    log.path, log.run = "/p/.snakemake/log/x.log", lambda cmd: seen.append(cmd) or "#sf\nh\nlast\n#sf\n"
+    paths = [f"benchmarks/it's {i}.tsv" for i in range(400)]
+    got = log.ends(paths)
+    assert got[:2] == [["h", "last"], []] and len(got) == 400
+    assert len(seen) == 1 and seen[0].count(".tsv") == 400 and len(seen[0]) < 64 * 1024
+    assert "'/p/benchmarks/it'\"'\"'s 0.tsv'" in seen[0]
 
 
 def _remote_run(log, events):
@@ -384,8 +414,8 @@ def test_a_jobs_log_under_the_remote_home_keeps_its_tilde(fake_ssh, tmp_path, op
     run = _remote_run(log, [{"t": "files", "job": "1", "log": "a.log", "benchmark": None},
                             {"t": "start", "job": "1", "rule": "r"}])
     assert run.joblog("1")["text"] == "from home\n"
-    sent = shlex.split(fake_ssh.read_text().splitlines()[-1])[-1]       # the command sh -c was given
-    assert "tail -n 80 ~/'proj dir/a.log'" in sent
+    sent = [shlex.split(line)[-1] for line in fake_ssh.read_text().splitlines()]    # the commands, in any order: the
+    assert any("tail -n 80 ~/'proj dir/a.log'" in cmd for cmd in sent)              # tail -F may be logged late
 
 
 def test_commands_run_at_once_each_get_their_own_output(fake_ssh, remote_project, opened):

@@ -1,7 +1,8 @@
 """Where the log bytes come from: a file here, or a file on another computer followed over ssh.
 
-Both kinds give read() (the bytes that arrived since the last call, never blocking) and run(cmd) (a shell
-command, run where the log is, for squeue)."""
+Both kinds give read() (the bytes that arrived since the last call, never blocking), run(cmd) (a shell command, run
+where the log is, for squeue), and tail() and ends(), which read the files the run's log names. A log here reads those
+in Python, as Windows has no POSIX shell; one over ssh reads them with shell commands."""
 import os
 import shlex
 import shutil
@@ -26,15 +27,15 @@ def _remote(path):
     return "~/" + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
 
 
-def job_file(source, path):
-    """`path`, a file the run's log names (a job's log or benchmark), quoted for a shell where the log is. A relative
-    path is relative to the pipeline's working directory: the folder holding the log's `.snakemake` folder, or for
-    another log (a controller job's console) the log's own folder."""
-    if not path.startswith(("/", "~/")):
-        parts = PurePosixPath(str(source.path)).parts
-        at = max((i for i, p in enumerate(parts) if p == ".snakemake"), default=len(parts) - 1)
-        path = str(PurePosixPath(*parts[:at], path)) if at else path
-    return _remote(path)
+def job_file(log, path, kind):
+    """Where `path`, a file named in the run's log at `log` (a job's log or benchmark), is, as a `kind`: Path for a log
+    here, PurePosixPath for one over ssh. A relative path is relative to the pipeline's working directory: the folder
+    holding the log's `.snakemake` folder, or for another log (a controller job's console) the log's own folder."""
+    if path.startswith("~/"):
+        return kind(path)
+    parts = kind(log).parts
+    at = max((i for i, p in enumerate(parts) if p == ".snakemake"), default=len(parts) - 1)
+    return kind(*parts[:at], path)                       # an absolute `path` drops what is before it
 
 
 def _private_dir():
@@ -70,6 +71,31 @@ class LocalLog:
         out = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              stdin=subprocess.DEVNULL, timeout=TIMEOUT, check=True)
         return _decode(out.stdout)
+
+    def _file(self, path):
+        found = job_file(self.path, path, Path)
+        return found.expanduser() if path.startswith("~/") else found
+
+    def tail(self, path, lines, size):
+        """The last `lines` lines of a file the run's log names, `size` bytes at most; None if it can't be read."""
+        try:
+            with open(self._file(path), "rb") as f:
+                f.seek(max(0, f.seek(0, os.SEEK_END) - size))
+                data = f.read(size)
+        except (OSError, ValueError):                    # ValueError: a path no file can have
+            return None
+        return _decode(b"\n".join(data.split(b"\n")[-lines - data.endswith(b"\n"):]))    # its last \n ends a line
+
+    def ends(self, paths):
+        """[[first line, last line]] of files the run's log names; [] for one that is empty or can't be read."""
+        out = []
+        for path in paths:
+            try:
+                lines = _decode(self._file(path).read_bytes()).splitlines()
+            except (OSError, ValueError):
+                lines = []
+            out.append(lines[:1] + lines[-1:])
+        return out
 
     def close(self):
         pass
@@ -162,6 +188,26 @@ class RemoteLog:
                                timeout=TIMEOUT, check=True)
             out.seek(0)
             return _decode(out.read())
+
+    def _file(self, path):
+        return _remote(str(job_file(self.path, path, PurePosixPath)))
+
+    def tail(self, path, lines, size):
+        """As LocalLog.tail, in one command."""
+        q = self._file(path)
+        try:
+            return self.run(f"test -r {q} || exit 3; tail -n {lines} {q} | tail -c {size}")
+        except subprocess.CalledProcessError as e:
+            if e.returncode == 3:
+                return None
+            raise
+
+    def ends(self, paths):
+        """As LocalLog.ends, in one command."""
+        text = self.run('for f in %s; do echo "#sf"; head -n 1 "$f" 2>/dev/null; tail -n 1 "$f" 2>/dev/null; done; true'
+                        % " ".join(map(self._file, paths)))
+        blocks = [b.splitlines() for b in text.split("#sf\n")[1:]]
+        return blocks + [[]] * (len(paths) - len(blocks))
 
     def _follow(self):
         delay = self._backoff

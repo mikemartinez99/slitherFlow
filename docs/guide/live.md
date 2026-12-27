@@ -68,11 +68,11 @@ A group job runs several rules as one SLURM job, so its figures are the whole gr
 
 ### Benchmark files (runs without SLURM)
 
-If a rule has a [`benchmark:`](https://snakemake.readthedocs.io/en/stable/snakefiles/rules.html#benchmark-rules) file, Snakemake names it in the log, and on a run without SLURM **Details** reads those files to show each finished job's run time, peak memory (`max_rss`) and CPU time. They are read when Details opens (and once a minute while it stays open), for the rule's 200 latest finished jobs, in one command where the log is. A rule without benchmark files shows the times from the log only.
+If a rule has a [`benchmark:`](https://snakemake.readthedocs.io/en/stable/snakefiles/rules.html#benchmark-rules) file, Snakemake names it in the log, and on a run without SLURM **Details** reads those files to show each finished job's run time, peak memory (`max_rss`) and CPU time. They are read when Details opens (and once a minute while it stays open), for the rule's 200 latest finished jobs, where the log is (over SSH, in one command). A rule without benchmark files shows the times from the log only.
 
 ### Why did a job fail?
 
-A failed job's row in **Details** has a **Log** button. It shows the end of that job's log (the last 80 lines, 16 KB at most) under the table; press it again to hide it. The log is the one the run's log named for the job: the SLURM log from its submission line, or, for a job run on this computer, the rule's `log:` file. A relative path is taken from the pipeline's folder (the one holding the log's `.snakemake` folder). The file is read with one `tail` where the log is (on the cluster, over the shared SSH connection), only when you press the button.
+A failed job's row in **Details** has a **Log** button. It shows the end of that job's log (the last 80 lines, 16 KB at most) under the table; press it again to hide it. The log is the one the run's log named for the job: the SLURM log from its submission line, or, for a job run on this computer, the rule's `log:` file. A relative path is taken from the pipeline's folder (the one holding the log's `.snakemake` folder). The file is read where the log is (on the cluster, with one `tail` over the shared SSH connection), only when you press the button.
 
 ## Where is the time going?
 
@@ -95,7 +95,7 @@ set-resources:
 
 Read the suggestions as a starting point: they come from a sample, and a rule whose inputs vary in size may need more.
 
-The report is made only when you open it. On SLURM it asks `sacct` about the last try of each rule's 30 latest finished jobs (fewer each when there are many rules: 2,000 jobs at most in all, asked 200 at a time), and the report says how many jobs each row is from. It is kept for 5 minutes, and if several pages ask at once they share one lookup. Group jobs are left out, as their figures are the whole group's. Without SLURM, the run times come from the log, and memory from the rules' benchmark files (up to 400, read in one command) where there are any.
+The report is made only when you open it. On SLURM it asks `sacct` about the last try of each rule's 30 latest finished jobs (fewer each when there are many rules: 2,000 jobs at most in all, asked 200 at a time), and the report says how many jobs each row is from. It is kept for 5 minutes, and if several pages ask at once they share one lookup. Group jobs are left out, as their figures are the whole group's. Without SLURM, the run times come from the log, and memory from the rules' benchmark files (up to 400) where there are any.
 
 ## Watching from another tab
 

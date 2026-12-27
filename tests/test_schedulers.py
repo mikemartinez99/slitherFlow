@@ -274,15 +274,15 @@ def test_sstat_asks_about_at_most_50_running_jobs_nearest_their_limit():
 
 
 # ---- Snakemake benchmark files (runs without SLURM) -------------------------------------------------------------
-def test_benchmark_files_are_read_in_one_command_and_parsed_by_their_header():
+def test_benchmark_files_are_read_at_once_and_parsed_by_their_header():
     from slitherflow.schedulers import read_benchmarks
     seen = []
-    out = ("#sf\ns\th:m:s\tmax_rss\tmax_vms\tmax_uss\tmax_pss\tio_in\tio_out\tmean_load\tcpu_time\n"
-           "12.5\t0:00:12\t2048.5\t3000\t1\t1\t0\t0\t90\t11.0\n"
-           "#sf\n"                                                       # a file that isn't there
-           "#sf\njobid\trule_name\ts\tcpu_time\tmax_rss\n3\talign\t7\tNA\tNA\n")   # newer columns, in another order
-    got = read_benchmarks(lambda cmd: seen.append(cmd) or out, ["'a b.tsv'", "b.tsv", "c.tsv"])
-    assert len(seen) == 1 and "'a b.tsv' b.tsv c.tsv" in seen[0] and seen[0].count("#sf") == 1
+    out = [["s\th:m:s\tmax_rss\tmax_vms\tmax_uss\tmax_pss\tio_in\tio_out\tmean_load\tcpu_time",
+            "12.5\t0:00:12\t2048.5\t3000\t1\t1\t0\t0\t90\t11.0"],
+           [],                                                           # a file that isn't there
+           ["jobid\trule_name\ts\tcpu_time\tmax_rss", "3\talign\t7\tNA\tNA"]]     # newer columns, in another order
+    got = read_benchmarks(lambda files: seen.append(files) or out, ["a b.tsv", "b.tsv", "c.tsv"])
+    assert seen == [["a b.tsv", "b.tsv", "c.tsv"]]
     assert got == [{"elapsed": 12.5, "max_rss": int(2048.5 * 2 ** 20), "cpu_time": 11.0}, None,
                    {"elapsed": 7.0, "max_rss": None, "cpu_time": None}]
-    assert read_benchmarks(lambda cmd: seen.append(cmd), []) == [] and len(seen) == 1     # nothing to read: no command
+    assert read_benchmarks(seen.append, []) == [] and len(seen) == 1      # nothing to read: nothing asked

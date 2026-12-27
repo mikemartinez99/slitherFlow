@@ -96,18 +96,14 @@ CHUNK = 200
 STAT_MAX = 50                   # sstat asks each job's node: only the running jobs nearest their limit
 
 
-def read_benchmarks(run, files):
-    """[{elapsed, max_rss (bytes), cpu_time} or None] for Snakemake benchmark files (`files`: already quoted for the
-    shell), read in one command: each file's header and last row (a repeated benchmark's last run). Columns are
-    found by name, since newer Snakemake adds some; NA, or a file that isn't there, gives None."""
+def read_benchmarks(ends, files):
+    """[{elapsed, max_rss (bytes), cpu_time} or None] for Snakemake benchmark files, read by `ends` (a log source's,
+    see follow.py): each file's header and last row (a repeated benchmark's last run). Columns are found by name,
+    since newer Snakemake adds some; NA, or a file that isn't there, gives None."""
     if not files:
         return []
-    text = run('for f in %s; do echo "#sf"; head -n 1 "$f" 2>/dev/null; tail -n 1 "$f" 2>/dev/null; done; true'
-               % " ".join(files))
-    blocks = text.split("#sf\n")[1:]
     out = []
-    for i in range(len(files)):
-        lines = blocks[i].splitlines() if i < len(blocks) else []
+    for lines in ends(files):
         row = dict(zip(lines[0].split("\t"), lines[1].split("\t"))) if len(lines) >= 2 else {}
 
         def num(key):

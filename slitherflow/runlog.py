@@ -2,6 +2,7 @@
 
     r = LogReader()
     events = r.feed(chunk_of_bytes)     # call as the log grows
+    events += r.release()               # when nothing has come for a while, but more may
     events += r.finish()                # when it has stopped
 
 Events are dicts with a "t" key: stats, time, start, done, step, error, retry, slurm, submitted, files, end (see the
@@ -56,14 +57,20 @@ class LogReader:
         """Events from whatever is left: the unfinished last line and an open block."""
         lines = [self.rest.rstrip("\r")] if self.rest else []
         self.rest = ""
-        out = self._take(lines)
-        if self.held:
-            held, self.held = self.held, None
-            self._release(*held)
+        out = self._take(lines) + self.release()
         self._close_block()
         out += self.out
         self.out = []
         return out
+
+    def release(self):
+        """Events from a prefixed message still held back for a plain twin: call when the log has been quiet for long
+        enough that none is coming (the two copies are written together). In a log with only prefixed lines, that is
+        how its last message, the run's end, gets read."""
+        if self.held:
+            held, self.held = self.held, None
+            self._release(*held)
+        return self._take([])
 
     def _take(self, lines):
         for line in lines:
