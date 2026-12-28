@@ -87,6 +87,8 @@ class RunState:
         self.done_total = 0             # including those whose rule is unknown
         self.job_rule = {}              # job -> rule, from start and error events
         self.running = set()            # jobs started and not yet done or failed
+        self.grouped = set()            # those the log listed in a group job: they share one scheduler job, so the
+                                        # log can't say which of them is running, nor for how long
         self.failed = {}                # failure key (job id, or a unique number for a group) -> rule or None
         self.retried = {}               # rule or None -> retries
         self.retried_total = 0
@@ -236,17 +238,22 @@ class RunState:
                                           "finished": None, "done": False})
 
     def _start(self, e, received):
-        self.job_rule[e["job"]] = e["rule"]
+        if e.get("group"):
+            self.grouped.add(e["job"])
+            if e["job"] in self.failed:             # the whole group is run again: the log names only the group
+                self._retry(e, received)
+        rule = e["rule"] or self.job_rule.get(e["job"])      # None: a job with a message that fits no one rule
+        self.job_rule[e["job"]] = rule
         self.running.add(e["job"])
         r = self._record(e["job"])
-        r.update(rule=e["rule"], started=self.last, finished=None, done=False)
+        r.update(rule=rule, started=None if e.get("group") else self.last, finished=None, done=False)
         named = read_wildcards(e.get("wildcards") or "")
         if named:                                   # names, and whole values: better than a folder's pieces
             self.named.add(e["job"])
             self._index(e["job"], self.from_folder.pop(e["job"], ()), drop=True)
             self._index(e["job"], named)
-        local = sum(1 for j in self._local_running() if self.job_rule.get(j) == e["rule"])
-        self.at_once[e["rule"]] = max(self.at_once.get(e["rule"], 0), local)
+        local = sum(1 for j in self._local_running() if self.job_rule.get(j) == rule)
+        self.at_once[rule] = max(self.at_once.get(rule, 0), local)
         self.failed.pop(e["job"], None)         # started again: not failed any more
 
     def _submitted(self, e, received):
@@ -325,7 +332,7 @@ class RunState:
         if job in self.submitted:
             del self.submitted[job]
             return False
-        return job not in self.running
+        return job not in self.running or job in self.grouped
 
     def _drop_a_group(self, rules=()):
         """A submission not of a single job has ended: the oldest of a group that ran any of `rules`, else the
@@ -370,7 +377,9 @@ class RunState:
     def _error(self, e, received):
         job = e["job"]
         if e["rule"] is not None and job is not None:
-            self.job_rule.setdefault(job, e["rule"])
+            self.job_rule[job] = self.job_rule.get(job) or e["rule"]
+            if job in self.jobs:
+                self.jobs[job]["rule"] = self.job_rule[job]
         if job is None:
             self.submitted.pop(e["group"], None)
             if e["group"] in self.external:
@@ -451,7 +460,7 @@ class RunState:
     def snapshot(self, now, w=None):
         """{"rules": {rule: {total, done, running, queued, failed, retried, more}} for the rules on the map, then the
         run's total, grown, done, failed, retried, elapsed (seconds, None before any timestamp), ended (None, "finished",
-        "failed" or "stopped"), slurm_run_id, queue_note, off_map (jobs of rules not on the map), and the whole
+        "failed" or "stopped"), slurm_run_id, queue_note, off_map (jobs of rules not on the map), unnamed (jobs whose rule isn't known), and the whole
         run's queued and running: the scheduler's jobs, each once (from_scheduler true), or else none queued and
         the jobs running here, with submitted the jobs sent to a scheduler and not yet over (a group once).
         A checkpoint adds jobs after the Job stats table, which Snakemake prints once: the run's total is then the
@@ -490,6 +499,8 @@ class RunState:
                 "failed": len(self.failed), "retried": self.retried_total, "elapsed": elapsed,
                 "ended": self.ended, "slurm_run_id": self.slurm_run_id, "queue_note": self.queue_note,
                 "off_map": sum(n for r, n in self.totals.items() if r not in self.map_rules),
+                "unnamed": sum(1 for j, r in self.jobs.items()
+                               if r["rule"] is None and (r["started"] or j in self.grouped)),
                 "groups": self._groups(), "eta": self._run_eta(now), **self._overall(),
                 "queued_why": self.queued_why if self.queue is not None else [], "time": self.time_by_rule,
                 **({"filter": picked} if w is not None else {})}
@@ -590,13 +601,13 @@ class RunState:
                          "mem_req": u.get("mem_req") or q.get("mem"), "max_rss": u.get("max_rss"),
                          "cpu_time": u.get("cpu_time")})
         for job, r in self.jobs.items():                 # run here: times from the log
-            if r["rule"] != rule or r["attempts"] or r["started"] is None:
+            if r["rule"] != rule or r["attempts"] or (r["started"] is None and job not in self.grouped):
                 continue
             state = ("failed" if job in self.failed else "done" if r["done"] else
                      "running" if job in self.running else "submitted")
             if r["finished"] is not None and r["started"] is not None:
                 elapsed = (r["finished"] - r["started"]).total_seconds()
-            elif state == "running" and self.last is not None:
+            elif state == "running" and self.last is not None and r["started"] is not None:
                 elapsed = (self.last - r["started"]).total_seconds() + max(now - (self.last_received or now), 0)
             else:
                 elapsed = None
@@ -637,8 +648,11 @@ class RunState:
                 "eta": eta, "shared": any(r["group"] for r in rows)}
 
     def _local_running(self):
-        """Jobs running here, not sent to a scheduler (a localrule on a cluster run): squeue never lists them."""
-        return set() if self.ended is not None else self.running - set(self.submitted)
+        """Jobs running here, not sent to a scheduler (a localrule on a cluster run): squeue never lists them.
+        With no queue to ask, a group's jobs count too."""
+        if self.ended is not None:
+            return set()
+        return self.running - set(self.submitted) - (self.grouped if self.queue is not None else set())
 
     def _overall(self):
         if self.queue is not None and self.queue_totals is not None:

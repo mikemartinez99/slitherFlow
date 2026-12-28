@@ -212,3 +212,16 @@ def test_a_jobs_log_and_benchmark_come_as_their_own_event():
 
 def test_a_block_without_files_gives_no_files_event():
     assert not [e for e in events(LOCAL_RUN) if e["t"] == "files"]
+
+
+def test_an_older_snakemakes_job_table():       # as Snakemake 6.15 and 7.8 write it
+    ev = events("""Job stats:
+job       count    min threads    max threads
+------  -------  -------------  -------------
+all           1              1              1
+strip         2              4              8
+total         3              1              8
+
+Select jobs to execute...
+""")
+    assert ev == [{"t": "stats", "counts": {"all": 1, "strip": 2}}]

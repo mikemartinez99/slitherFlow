@@ -1,6 +1,6 @@
 """Read a Snakemake log, a bit at a time, into events: the first piece of the live run map.
 
-    r = LogReader()
+    r = LogReader(names)                # a messages.MessageRules, to name the rule of a job that has a `message:`
     events = r.feed(chunk_of_bytes)     # call as the log grows
     events += r.release()               # when nothing has come for a while, but more may
     events += r.finish()                # when it has stopped
@@ -19,9 +19,14 @@ from datetime import datetime
 
 PREFIXED = re.compile(r"^(?:DEBUG|INFO|WARNING|ERROR|CRITICAL):snakemake\.logging:")
 TIME = re.compile(r"^\[(\w{3} \w{3} +\d+ \d\d:\d\d:\d\d \d{4})\]$")
-STATS_ROW = re.compile(r"^(\S+)\s+(\d+)$")
+STATS_ROW = re.compile(r"^(\S+)\s+(\d+)(?:\s+\d+\s+\d+)?$")    # older Snakemakes add min and max threads
 RULE_BLOCK = re.compile(r"^(?:local)?(?:rule|checkpoint) (\S+):$")
-ERROR_BLOCK = re.compile(r"^Error in (rule|group) (\S+):$")
+JOB_MESSAGE = re.compile(r"^Job (\d+): ?(.*)$")          # in place of the rule block, for a rule with a `message:`
+MISSING = "Missing output files: "
+GROUP_START = re.compile(r"^group job (\S+) \(jobs in lexicogr\. order\):$")     # then each of its jobs, indented
+GROUP_MEMBER = re.compile(r"^\s+(?:Error in )?rule (\S+):$")                    # in a failed group's block
+MEMBER_ID = re.compile(r"^\s+jobid: (\d+)$")
+ERROR_BLOCK = re.compile(r"^Error in (rule|group(?: job)?) (\S+):$")
 FINISHED = re.compile(r"^Finished job(?:id:)? (\d+)(?: \(Rule: (.+)\)|\.)")
 RETRY = re.compile(r"^Trying to restart job (\S+?)\.")
 SLURM_RUN_ID = re.compile(r"^SLURM run ID: (\S+)")
@@ -35,11 +40,17 @@ REMEMBERED = 5000                                        # plain lines kept to r
 
 
 class LogReader:
-    def __init__(self):
+    def __init__(self, names=None):
+        self.names = names
+        self.known = ()                 # the rules in the Job stats table
+        self.message = None             # (job id, [lines]) of a job's message being read
         self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode
         self.rest = ""                  # a last line that has not ended yet
         self.out = []
         self.block = None               # ("start" | "error", rule or group name, {field: value})
+        self.group = None               # the group job whose jobs are being listed
+        self.grouped = set()            # the jobs listed in one so far
+        self.members = []               # [rule, job id or None] in a failed group's block
         self.stats = None               # the counts of a Job stats table being read
         self.errors = 0
         self.ended = False
@@ -59,6 +70,7 @@ class LogReader:
         self.rest = ""
         out = self._take(lines) + self.release()
         self._close_block()
+        self._close_message()
         out += self.out
         self.out = []
         return out
@@ -73,8 +85,10 @@ class LogReader:
         if self.held:
             held, self.held = self.held, None
             self._release(*held)
-        if self.block and "jobid" in self.block[2] and not self.rest:
+        if self.block and not self.rest and ("jobid" in self.block[2] or (self.members and self.members[-1][1])):
             self._close_block()
+        if self.message and not self.rest:
+            self._close_message()
         return self._take([])
 
     def _take(self, lines):
@@ -136,22 +150,46 @@ class LogReader:
         self._line(line)
 
     def _line(self, line):
+        if self.group is not None:
+            if line.startswith("    "):
+                line = line[4:]
+            elif line.strip():                          # the list is over
+                self._close_block()
+                self._close_message()
+                self.group = None
         if self.stats is not None:
             if m := STATS_ROW.match(line):
                 if m.group(1) != "total":
                     self.stats[m.group(1)] = int(m.group(2))
                 else:
                     self.out.append({"t": "stats", "counts": self.stats})
+                    self.known = tuple(self.stats)
                     self.stats = None
                 return
-            if re.match(r"^(job\s+count|[- ]+)$", line):
+            if re.match(r"^(job\s+count(\s+min threads\s+max threads)?|[- ]+)$", line):
                 return
             self.stats = None
+        # Older Snakemakes ("Error in group job x:") print each job's shell command there, blank lines and all
+        if self.block and self.block[0].startswith("group") and (
+                line[:1].isspace() or (not line and self.block[0] == "group job")):
+            if m := GROUP_MEMBER.match(line):
+                self.members.append([m.group(1), None])
+            elif self.members and self.members[-1][1] is None and (m := MEMBER_ID.match(line)):
+                self.members[-1][1] = m.group(1)
+            return
         if self.block and (line.startswith((" ", "\t"))):
             if (m := FIELD.match(line)) and m.group(1) not in self.block[2]:
                 self.block[2][m.group(1)] = m.group(2).strip()
             return
         self._close_block()
+        if self.message:
+            if line.startswith("Reason: "):
+                self._close_message(line)
+                return
+            if not TIME.match(line) and (line.strip() or not any(self.message[1])):
+                self.message[1].append(line.strip())
+                return
+            self._close_message()
         if line == "Job stats:":
             self.stats = {}
         elif m := TIME.match(line):
@@ -161,8 +199,12 @@ class LogReader:
                 pass
         elif m := RULE_BLOCK.match(line):
             self.block = ("start", m.group(1), {})
+        elif m := JOB_MESSAGE.match(line):
+            self.message = (m.group(1), [m.group(2).strip()])
+        elif m := GROUP_START.match(line):
+            self.group = m.group(1)
         elif m := ERROR_BLOCK.match(line):
-            self.block = ("error", m.group(2), {}) if m.group(1) == "rule" else ("group", m.group(2), {})
+            self.block = ("error" if m.group(1) == "rule" else m.group(1), m.group(2), {})
         elif m := FINISHED.match(line):
             self.out.append({"t": "done", "job": m.group(1), "rule": m.group(2)})
         elif m := STEPS.match(line):
@@ -187,19 +229,38 @@ class LogReader:
             self.ended = True
             self.out.append({"t": "end", "ok": ok, **({"stopped": True} if stopped else {})})
 
+    def _close_message(self, reason=""):
+        """A job started, known only by its message and why it was run."""
+        if not self.message:
+            return
+        (job, lines), self.message = self.message, None
+        missing = reason.partition(MISSING)[2].split(";")[0].split(", ")
+        rule = self.names.rule_for(" ".join(lines), missing, self.known) if self.names else None
+        self.out.append({"t": "start", "job": job, "rule": rule, **self._in_group(job)})
+
+    def _in_group(self, job):
+        if self.group is None:
+            return {}
+        self.grouped.add(job)
+        return {"group": self.group}
+
     def _close_block(self):
         if not self.block:
             return
         kind, name, fields = self.block
-        self.block = None
+        members, self.members, self.block = self.members, [], None
         log = fields.get("log", "").split(" (check log file", 1)[0].split(", ")[0].strip() or None
         if fields.get("jobid") and (log or fields.get("benchmark")):    # where the job writes: for its Details
             self.out.append({"t": "files", "job": fields["jobid"], "log": log, "benchmark": fields.get("benchmark")})
         if kind == "start":
             if "jobid" in fields:
                 self.out.append({"t": "start", "job": fields["jobid"], "rule": name,
-                                 **({"wildcards": fields["wildcards"]} if "wildcards" in fields else {})})
+                                 **({"wildcards": fields["wildcards"]} if "wildcards" in fields else {}),
+                                 **self._in_group(fields["jobid"])})
+        elif kind != "error" and any(job in self.grouped for _, job in members):
+            self.errors += 1                        # its jobs were listed when it started, so they fail one by one
+            self.out += [{"t": "error", "job": job, "rule": rule, "group": None} for rule, job in members if job]
         else:
             self.errors += 1
             self.out.append({"t": "error", "job": fields.get("jobid"),
-                             "rule": name if kind == "error" else None, "group": name if kind == "group" else None})
+                             "rule": name if kind == "error" else None, "group": None if kind == "error" else name})

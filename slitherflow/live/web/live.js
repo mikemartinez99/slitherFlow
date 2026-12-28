@@ -252,6 +252,7 @@ __LABELS__
         esc(S[r].name)}</span><span>${c.done}/${c.total || "?"}${c.more ? "+" : ""}${c.running ? ` · ${c.running} running` : ""}${
         c.queued ? ` · ${c.queued} queued` : ""}${c.failed ? ` · ${c.failed} failed` : ""}</span></li>`).join("");
       if (snap.off_map) notes.push(["", `${snap.off_map} job${snap.off_map === 1 ? "" : "s"} from rules not on the map`]);
+      if (snap.unnamed) notes.push(["", `${snap.unnamed} job${snap.unnamed === 1 ? "" : "s"} not shown: the log gives only a message, not the rule. Pass the pipeline's folder with --project`]);
       if (snap.grown && !snap.ended) notes.push(["", `${snap.grown} job${snap.grown === 1 ? "" : "s"} added since the run began (checkpoints): a station's total may still grow`]);
       if (snap.queue_note) notes.push(["", snap.queue_note]);
       if (snap.from_scheduler && sfWhy(snap.queued, snap.queued_why)) notes.push(["", sfWhy(snap.queued, snap.queued_why)]);

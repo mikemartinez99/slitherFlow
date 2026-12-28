@@ -22,10 +22,10 @@ class LiveRun:
     counts (called only by the queue thread, started with start_queue_thread, never from a request, so a slow
     squeue cannot hold up /state). A lock guards the reader, state and scheduler; it is not held during poll."""
 
-    def __init__(self, source, state, scheduler_kind, rules, queue_interval=20):
+    def __init__(self, source, state, scheduler_kind, rules, queue_interval=20, names=None):
         self.source, self.state, self.kind, self.rules = source, state, scheduler_kind, set(rules)
         self.queue_interval = max(queue_interval, 15)
-        self.reader = LogReader()
+        self.reader = LogReader(names)
         self.lock = threading.Lock()
         self.wake, self.stop = threading.Event(), threading.Event()
         self.thread = None

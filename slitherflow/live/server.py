@@ -14,6 +14,7 @@ from ..maps import draw, load_spec
 from ..page import rule_sources
 from .follow import open_log
 from .geometry import geometry, station_rules
+from .messages import MessageRules
 from .page import frozen_page, live_page, start_theme
 from .replay import ReplayRun
 from .run import LiveRun
@@ -141,14 +142,15 @@ def _serve_live(spec, project, log, scheduler, queue_interval, palette, theme, o
     rules = station_rules(m, sources)
     geo = geometry(m, sources)
     page = live_page(m, project, sources, geo, first)
+    names = MessageRules(sources)
     source = open_log(log, project)
     try:
         if replay:                                   # read the log once, then stop following it
             print(f"reading {source}…", flush=True)
-            run = ReplayRun(source, set(rules))
+            run = ReplayRun(source, set(rules), names=names)
             source.close()
         else:
-            run = LiveRun(source, RunState(set(rules)), scheduler, set(rules), queue_interval)
+            run = LiveRun(source, RunState(set(rules)), scheduler, set(rules), queue_interval, names)
         server = start_live_server(page, run, port)
         run.start_queue_thread()
         url = f"http://127.0.0.1:{server.server_address[1]}/"

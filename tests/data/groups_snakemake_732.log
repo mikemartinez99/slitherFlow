@@ -1,0 +1,85 @@
+Building DAG of jobs...
+Using shell: /bin/bash
+Provided cluster nodes: 4
+Job stats:
+job         count
+--------  -------
+all             1
+manifest        1
+report          1
+strip           2
+umis            2
+total           7
+
+Select jobs to execute...
+[Mon Dec 28 11:37:39 2026]
+
+group job sample (jobs in lexicogr. order):
+
+    [Mon Dec 28 11:37:39 2026]
+    Job 5: Removing barcode: b
+    Reason: Missing output files: strip_b.txt
+
+
+    [Mon Dec 28 11:37:39 2026]
+    rule umis:
+        input: strip_b.txt
+        output: umi_b.txt
+        log: logs/umi_b.log
+        jobid: 4
+        reason: Missing output files: umi_b.txt; Input files updated by another job: strip_b.txt
+        wildcards: s=b
+        resources: mem_mb=<TBD>, disk_mb=<TBD>, tmpdir=<TBD>
+
+Submitted group job fe808b65-b38a-582f-856c-ca4cce05254d with external jobid 'Submitted batch job 4100001'.
+[Mon Dec 28 11:37:39 2026]
+
+group job sample (jobs in lexicogr. order):
+
+    [Mon Dec 28 11:37:39 2026]
+    Job 3: Removing barcode: a
+    Reason: Missing output files: strip_a.txt
+
+
+    [Mon Dec 28 11:37:39 2026]
+    rule umis:
+        input: strip_a.txt
+        output: umi_a.txt
+        log: logs/umi_a.log
+        jobid: 2
+        reason: Missing output files: umi_a.txt; Input files updated by another job: strip_a.txt
+        wildcards: s=a
+        resources: mem_mb=<TBD>, disk_mb=<TBD>, tmpdir=<TBD>
+
+Submitted group job d4ba7e7f-dabb-5b2a-ac47-43852d40bad5 with external jobid 'Submitted batch job 4100002'.
+
+[Mon Dec 28 11:37:39 2026]
+Job 6: Writing manifest
+Reason: Missing output files: manifest.txt
+
+Submitted job 6 with external jobid 'Submitted batch job 4100003'.
+[Mon Dec 28 11:37:49 2026]
+Error in group sample:
+    jobs:
+        rule strip:
+            jobid: 5
+            output: strip_b.txt
+        rule umis:
+            jobid: 4
+            output: umi_b.txt
+            log: logs/umi_b.log (check log file(s) for error details)
+
+Error executing group job sample on cluster (jobid: fe808b65-b38a-582f-856c-ca4cce05254d, external: Submitted batch job 4100001, jobscript: /work/grp_732/.snakemake/tmp.lqj8b2dc/snakejob.sample.fe808b65-b38a-582f-856c-ca4cce05254d.sh). For error details see the cluster log and the log files of the involved rule(s).
+Removing output files of failed job strip since they might be corrupted:
+strip_b.txt
+[Mon Dec 28 11:37:49 2026]
+Finished job 3.
+[Mon Dec 28 11:37:49 2026]
+Finished job 2.
+2 of 7 steps (29%) done
+[Mon Dec 28 11:37:49 2026]
+Finished job 6.
+3 of 7 steps (43%) done
+Shutting down, this might take some time.
+Exiting because a job execution failed. Look above for error message
+Complete log: .snakemake/log/2026-12-28T113739.379983.snakemake.log

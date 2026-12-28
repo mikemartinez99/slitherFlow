@@ -94,9 +94,9 @@ class ReplayRun:
     (it needs the live scheduler), snapshot takes `at`."""
     replay = True
 
-    def __init__(self, source, rules, every=None):
+    def __init__(self, source, rules, every=None, names=None):
         self.source, self.rules = source, set(rules)
-        reader = LogReader()
+        reader = LogReader(names)
         events = reader.feed(read_all(source))
         events += reader.finish()
         self.timeline = Timeline(events, self.rules, every)

@@ -6,6 +6,7 @@ whole folder could be removed.
 
     follow.py       reads the run's log as it grows, here or over ssh
     runlog.py       log text -> events (a job started, finished, failed ...)
+    messages.py     names the rule of a job the log gives only a `message:` for
     schedulers.py   asks SLURM which jobs are queued and what they used
     runstate.py     events + queue -> how the run is going, as a snapshot
     run.py          LiveRun: ties the four above together, safely across threads
