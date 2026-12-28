@@ -1,0 +1,39 @@
+  <dt>A station's jobs</dt><dd>Point at it to see them. <b>Queued</b>: waiting in the cluster's queue.
+                   <b>To come</b>: not yet submitted, mostly because earlier steps aren't finished; a job just
+                   submitted counts here until the queue is next checked. Without a scheduler, nothing shows as
+                   queued</dd>
+  <dt>A faded station</dt><dd>Its rule has no jobs in this run: its outputs are up to date, or the map names a
+                   rule the run doesn't have</dd>
+  <dt>Details</dt><dd>In a station's open panel: what its jobs asked for, how long they take and when the
+                   station should be done. On SLURM, opening it also asks the cluster (sacct) what the jobs used,
+                   at most once a minute; amber marks a job near its memory or time limit. A group job's figures
+                   are the whole group's</dd>
+  <dt>Why did it fail?</dt><dd>In Details, a failed job has a Log button: it shows the last 80 lines of the
+                   log the run named for that job (its SLURM log, or for a job run here its rule's log), read
+                   with one <code>tail</code> on each click</dd>
+  <dt>Benchmark files</dt><dd>Without SLURM, a rule with a <code>benchmark:</code> file shows its jobs' peak
+                   memory and CPU time in Details, read from those files (the latest 200) when Details opens</dd>
+  <dt>Where the time goes</dt><dd>On SLURM the box sums up why jobs are queued (squeue's reasons), and Details
+                   says how long a rule's jobs waited before starting. <b>Time</b> colors each station by the
+                   share of a typical job's time spent queued, in five steps of blue from near the map's
+                   background (mostly running) to far from it (mostly waiting); plain: not timed yet. Waits are timed only for jobs submitted while slitherflow
+                   watches, to within one queue check</dd>
+  <dt>Tuning</dt><dd>The Tuning button lists, for each rule with finished jobs, what they asked for and used,
+                   and suggests a memory request (3&times; the peak) and time limit (2&times; the longest). It
+                   asks the cluster (sacct) about up to 30 of each rule's latest finished jobs, at most every 5
+                   minutes; Copy as YAML gives a profile's <code>set-resources:</code></dd>
+  <dt>Replay</dt><dd>With <code>--replay</code>, the bar under the map plays the log back: play or pause, drag
+                   to any time, pick a speed. Nothing shows as queued and there is no Details: the queue's past
+                   isn't kept</dd>
+  <dt>Filter</dt><dd>The Filter button in the box follows one sample (or any wildcard value) through the map:
+                   each station counts only the jobs with it, as seen so far, since the run doesn't say how many
+                   there will be; a station with none is faded</dd>
+  <dt>Job groups</dt><dd>Stations with the same lettered badge run together in group jobs; pointing at one lights
+                   up the others. The box counts each group's cluster jobs</dd>
+  <dt>Notify</dt><dd>The tab's title shows how far the run is, with &#10007; once a job has failed and &#10003; when
+                   the run has finished cleanly. With <b>Notify</b> on, the browser also tells you when a job fails
+                   and when the run ends; it asks your permission first</dd>
+  <dt>Follow</dt><dd>With <b>Follow</b> on, the view moves to keep the stations with jobs running in sight, at the
+                   zoom you chose. Dragging, scrolling or a key that moves the map turns it off</dd>
+  <dt>Save</dt><dd>Downloads the page as it is now, to open later or send to someone, with no slitherflow
+                   needed. It shows the run as it was; it doesn't follow it</dd>

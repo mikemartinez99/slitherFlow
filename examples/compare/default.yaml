@@ -1,6 +1,6 @@
 # Starter slitherFlow spec generated from `snakemake --rulegraph`.
 # Rename stations, add tools/outputs, regroup lines and tune rows, then render with:
-#   slitherflow render this.yaml -o map.svg --png --pdf
+#   slitherflow this.yaml --png --pdf
 
 title: "backend-pipeline"
 subtitle: "v1.0  ·  Snakemake"

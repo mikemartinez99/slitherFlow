@@ -3,14 +3,14 @@ import subprocess
 
 import pytest
 
-from slitherflow.schedulers import NoScheduler, Slurm, make_scheduler, rules_in_comment
+from slitherflow.live.schedulers import NoScheduler, Slurm, make_scheduler, rules_in_comment
 
-RULES = {"star_align", "shrink_bam", "index_bam", "regtools_junctions", "summarise"}
+RULES = {"star_align", "shrink_bam", "index_bam", "regtools_junctions", "summarize"}
 
 
 def test_rules_in_a_comment():
-    assert rules_in_comment("rule_summarise", RULES) == ["summarise"]
-    assert rules_in_comment("rule_summarise_wildcards_sample=A", RULES) == ["summarise"]
+    assert rules_in_comment("rule_summarize", RULES) == ["summarize"]
+    assert rules_in_comment("rule_summarize_wildcards_sample=A", RULES) == ["summarize"]
     assert rules_in_comment("rule_per_sample_index_bam_regtools_junctions_shrink_bam",
                             RULES) == ["index_bam", "regtools_junctions", "shrink_bam"]
     assert rules_in_comment("rule_per_sample_index_bam_regt...", RULES) == ["index_bam"]
@@ -24,22 +24,22 @@ def test_the_longer_of_two_rule_names_wins():
 def test_only_whole_pieces_match():
     assert rules_in_comment("rule_sorted_index_bam", {"ind"}) == []
     assert rules_in_comment("rule_sorted_index_bam", {"index"}) == ["index"]
-    assert rules_in_comment("rule_summarise_wildcards_summarise", RULES) == ["summarise"]
+    assert rules_in_comment("rule_summarize_wildcards_summarize", RULES) == ["summarize"]
 
 
 def test_counts_from_squeue():
-    out = "1|PENDING|rule_summarise\n2|RUNNING|rule_summarise\n3|RUNNING|rule_per_sample_index_bam_shrink_bam\n"
+    out = "1|PENDING|rule_summarize\n2|RUNNING|rule_summarize\n3|RUNNING|rule_per_sample_index_bam_shrink_bam\n"
     counts, note, totals, _ = Slurm("RUN", lambda cmd: out, RULES).poll()
-    assert counts["summarise"] == {"queued": 1, "running": 1}
+    assert counts["summarize"] == {"queued": 1, "running": 1}
     assert counts["shrink_bam"] == {"queued": 0, "running": 1}
     assert note is None
 
 
 def test_only_a_job_on_a_node_counts_as_running():   # held, requeued or suspended jobs are waiting
-    out = "".join(f"{i}|{state}|rule_summarise\n" for i, state in enumerate(
+    out = "".join(f"{i}|{state}|rule_summarize\n" for i, state in enumerate(
         ["RUNNING", "COMPLETING", "CONFIGURING", "SUSPENDED", "REQUEUE_HOLD", "REQUEUED", "PENDING"]))
     counts, _, totals, _ = Slurm("RUN", lambda cmd: out, RULES).poll()
-    assert counts["summarise"] == {"queued": 4, "running": 3} and totals == {"queued": 4, "running": 3}
+    assert counts["summarize"] == {"queued": 4, "running": 3} and totals == {"queued": 4, "running": 3}
 
 def test_totals_count_each_slurm_job_once():        # a group job is one job, and off-map jobs count too
     out = ("1|PENDING|rule_per_sample_index_bam_shrink_bam\n2|RUNNING|rule_per_sample_index_bam_shrink_bam\n"
@@ -58,9 +58,9 @@ def test_an_off_map_rule_containing_a_map_rule_name_counts_for_itself():
 
 
 def test_configuring_and_completing_count_as_running():
-    out = "1|CONFIGURING|rule_summarise\n2|COMPLETING|rule_summarise\n"
+    out = "1|CONFIGURING|rule_summarize\n2|COMPLETING|rule_summarize\n"
     counts, _, _, _ = Slurm("RUN", lambda cmd: out, RULES).poll()
-    assert counts["summarise"] == {"queued": 0, "running": 2}
+    assert counts["summarize"] == {"queued": 0, "running": 2}
 
 
 def test_no_jobs_gives_empty_counts():
@@ -124,7 +124,7 @@ def test_unknown_scheduler_kind_is_an_error():
 
 
 # ---- job groups ----------------------------------------------------------------------------------------------
-from slitherflow.schedulers import cut_off, read_job_name
+from slitherflow.live.schedulers import cut_off, read_job_name
 
 GROUP_RULES = {"align_reads", "index_bam", "shrink_bam", "count_reads", "sample_qc", "quant"}
 
@@ -170,7 +170,7 @@ def test_a_cut_short_group_job_counts_for_the_rules_cut_off():
 
 
 # ---- requests, times and usage -------------------------------------------------------------------------------
-from slitherflow.schedulers import parse_duration, parse_mem  # noqa: E402
+from slitherflow.live.schedulers import parse_duration, parse_mem  # noqa: E402
 
 G, M = 1024 ** 3, 1024 ** 2
 
@@ -191,7 +191,7 @@ def test_parse_duration():
 
 
 def test_squeue_extra_columns():
-    out = "7|RUNNING|8|32G|4:00:00|1:12:03|None|rule_summarise|odd\n8|PENDING|2|4000M|1:00:00|0:00|Priority|rule_summarise\n"
+    out = "7|RUNNING|8|32G|4:00:00|1:12:03|None|rule_summarize|odd\n8|PENDING|2|4000M|1:00:00|0:00|Priority|rule_summarize\n"
     _, _, _, jobs = Slurm("RUN", lambda cmd: out, RULES).poll()
     j = jobs["7"]
     assert (j["cpus"], j["mem"], j["limit"], j["elapsed"], j["slurm_state"]) == (8, 32 * G, 14400, 4323, "RUNNING")
@@ -275,7 +275,7 @@ def test_sstat_asks_about_at_most_50_running_jobs_nearest_their_limit():
 
 # ---- Snakemake benchmark files (runs without SLURM) -------------------------------------------------------------
 def test_benchmark_files_are_read_at_once_and_parsed_by_their_header():
-    from slitherflow.schedulers import read_benchmarks
+    from slitherflow.live.schedulers import read_benchmarks
     seen = []
     out = [["s\th:m:s\tmax_rss\tmax_vms\tmax_uss\tmax_pss\tio_in\tio_out\tmean_load\tcpu_time",
             "12.5\t0:00:12\t2048.5\t3000\t1\t1\t0\t0\t90\t11.0"],

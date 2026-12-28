@@ -1,7 +1,7 @@
 # The finished miRNA-seq map, with only the Trimming station linked to its rule (rule: trimming).
 # Used for the screenshot on the docs page about the interactive page (--html).
 # Finished map of the GDSC miRNA-seq pipeline, started from `slitherflow draft --scan` (rulegraph_scan.dot).
-# Render:  slitherflow render examples/mirnaseq/mirnaseq.yaml --png --pdf
+# Render:  slitherflow examples/mirnaseq/mirnaseq.yaml --png --pdf
 
 title: "GDSC miRNA-seq pipeline"
 subtitle: "v2  ·  Snakemake  ·  Dartmouth Genomic Data Science Core"
@@ -80,7 +80,7 @@ lines:
     from: {line: align, station: "Genome alignment"}
     row: 1.8
     stations: [{name: "Genome stats", tool: "samtools"}]
-  mature_dedup:                          # UMI deduplication: own colour, same legend entry as the UMI line
+  mature_dedup:                          # UMI deduplication: own color, same legend entry as the UMI line
     from: {line: align, station: "Mature alignment"}
     name: "UMI processing"
     color: "#56B4E9"

@@ -31,7 +31,7 @@ FIELD = re.compile(r"^    (\w+): ?(.*)$")                # a block's own fields,
 STOPPED = ("Terminating processes on user request",     # Ctrl-C or a kill: the run was stopped
            "Cancelling snakemake on user request")
 HELD = 2000                                              # most lines held after a prefixed one
-REMEMBERED = 5000                                        # plain lines kept to recognise a prefixed copy by
+REMEMBERED = 5000                                        # plain lines kept to recognize a prefixed copy by
 
 
 class LogReader:
@@ -64,12 +64,17 @@ class LogReader:
         return out
 
     def release(self):
-        """Events from a prefixed message still held back for a plain twin: call when the log has been quiet for long
-        enough that none is coming (the two copies are written together). In a log with only prefixed lines, that is
-        how its last message, the run's end, gets read."""
+        """Events still held back in case more lines come: call when the log has been quiet for long enough that none
+        are coming.
+        - A prefixed message waiting for a plain twin (the two copies are written together). In a log with only
+          prefixed lines, that is how its last message, the run's end, gets read.
+        - An open block. Only the next line shows that a block is over, and after the newest job's block that may not
+          come until a job finishes. One without its jobid yet, or in the middle of a line, is still being written."""
         if self.held:
             held, self.held = self.held, None
             self._release(*held)
+        if self.block and "jobid" in self.block[2] and not self.rest:
+            self._close_block()
         return self._take([])
 
     def _take(self, lines):

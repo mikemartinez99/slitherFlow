@@ -22,12 +22,12 @@ def test_light_is_the_default_and_matches_the_committed_map():
     assert slitherflow.draw(SPEC_PATH, theme="light").svg == committed
 
 
-def test_dark_uses_only_dark_colours():
+def test_dark_uses_only_dark_colors():
     svg = slitherflow.draw(SPEC_PATH, theme="dark").svg
     assert f'fill="{DARK["background"]}"' in svg and f'stroke="{DARK["ink"]}"' in svg
     svg = re.sub(r'<text[^>]*fill="#ffffff"[^>]*>[^<]*</text>', "", svg)   # file-type tags stay white in any theme
     for role in ("background", "ink", "muted", "faint", "rule"):
-        assert LIGHT[role] not in svg, f"light {role} colour left in a dark map"
+        assert LIGHT[role] not in svg, f"light {role} color left in a dark map"
     assert "<style>" not in svg                       # dark is drawn directly, so PNG and PDF are dark too
 
 
@@ -36,7 +36,7 @@ def test_auto_draws_light_with_a_dark_mode_stylesheet():
     assert "@media (prefers-color-scheme: dark)" in svg
     assert f".fill-background {{ fill: {DARK['background']} }}" in svg
     assert f'fill="{LIGHT["background"]}" class="fill-background"' in svg      # light until the viewer is dark
-    assert 'class="fill-background stroke-ink"' in svg                       # stations: both colours switch
+    assert 'class="fill-background stroke-ink"' in svg                       # stations: both colors switch
 
 
 def test_theme_from_the_spec_and_flag_wins():

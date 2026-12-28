@@ -1,10 +1,10 @@
 # Starter slitherFlow spec generated from `snakemake --rulegraph`.
 # Rename stations, add tools/outputs, regroup lines and tune rows, then render with:
-#   slitherflow render this.yaml -o map.svg --png --pdf
+#   slitherflow this.yaml --png --pdf
 
 title: "GDSC-CUT-RUN-pipeline"
 subtitle: "v1.0  ·  Snakemake"
-palette: okabe-ito             # line colours: okabe-ito, tol-bright, tol-vibrant, tol-muted, ibm, tab10, or a list of colours
+palette: okabe-ito             # line colors: okabe-ito, tol-bright, tol-vibrant, tol-muted, ibm, tab10, or a list of colors
 input: {label: "Input", sublabel: "", file: "IN"}   # file: text on the input icon, e.g. "FASTQ", "CSV", "NC"
 
 trunk:                      # steps every run goes through

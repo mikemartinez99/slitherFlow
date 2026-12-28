@@ -24,7 +24,11 @@ Source = "https://github.com/mikemartinez99/slitherFlow"
 slitherflow = "slitherflow.cli:main"
 
 [tool.setuptools]
-packages = ["slitherflow"]
+packages = ["slitherflow", "slitherflow.scan", "slitherflow.page", "slitherflow.live"]
+
+[tool.setuptools.package-data]
+"slitherflow.page" = ["page.html"]
+"slitherflow.live" = ["web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

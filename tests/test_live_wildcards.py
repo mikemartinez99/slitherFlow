@@ -6,11 +6,12 @@ import urllib.request
 
 import pytest
 
-from runlogs import LOCAL_RUN
-from slitherflow.follow import LocalLog
-from slitherflow.livemap import LiveRun, start_live_server
-from slitherflow.runlog import LogReader
-from slitherflow.runstate import RunState, read_wildcards
+from live_runlogs import LOCAL_RUN
+from slitherflow.live.follow import LocalLog
+from slitherflow.live.run import LiveRun
+from slitherflow.live.server import start_live_server
+from slitherflow.live.runlog import LogReader
+from slitherflow.live.runstate import RunState, read_wildcards
 
 T0 = 2_000_000_000.0
 
@@ -138,7 +139,7 @@ def test_the_list_of_values_is_kept_until_a_job_adds_one(tmp_path):
 
 
 def test_a_filter_composes_with_a_replay(tmp_path):
-    from slitherflow.replay import ReplayRun
+    from slitherflow.live.replay import ReplayRun
     log = (STATS + block("trim", 1, "sample=A") + block("trim", 2, "sample=B")
            + "[Fri Dec  4 12:00:30 2026]\nFinished jobid: 1 (Rule: trim)\n"
            + "[Fri Dec  4 12:01:00 2026]\n" + block("align", 3, "sample=A").split("\n", 1)[1])

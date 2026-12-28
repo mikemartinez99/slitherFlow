@@ -12,12 +12,14 @@ import pytest
 
 import slitherflow
 from conftest import DATA
-from runlogs import LOCAL_RUN, SLURM_MESSAGES, SLURM_RUN
-from slitherflow.follow import LocalLog
-from slitherflow.livemap import LiveRun, start_live_server
-from slitherflow.runstate import RunState
-from slitherflow.interactive import rule_sources
-from slitherflow.livemap import geometry, live_page, station_rules
+from live_runlogs import LOCAL_RUN, SLURM_MESSAGES, SLURM_RUN
+from slitherflow.live.follow import LocalLog
+from slitherflow.live.run import LiveRun
+from slitherflow.live.server import start_live_server
+from slitherflow.live.runstate import RunState
+from slitherflow.page import rule_sources
+from slitherflow.live.geometry import geometry, station_rules
+from slitherflow.live.page import frozen_page, live_page
 
 # Three stations on one line, each naming its rule, as stations whose rules come from a module do.
 SPEC_WITH_RULE_KEYS = {
@@ -27,7 +29,7 @@ SPEC_WITH_RULE_KEYS = {
     "lines": {"main": {"name": "Main", "row": 0, "stations": []}},
 }
 
-# The SVG of SPEC_WITH_RULE_KEYS, saved from the canvas before it recorded line colours (commit 8817054).
+# The SVG of SPEC_WITH_RULE_KEYS, saved from the canvas before it recorded line colors (commit 8817054).
 BASELINE_SVG = (DATA / "livemap_baseline.svg").read_text(encoding="utf-8")
 
 SNAKEFILE = '''\
@@ -101,11 +103,11 @@ def test_label_boxes_are_not_station_boxes():
     assert all(tuple(b) in markers for boxes in station_rules(m, {}).values() for b in boxes)
 
 
-def test_geometry_has_each_line_with_its_colour():
+def test_geometry_has_each_line_with_its_color():
     m = slitherflow.draw(SPEC_WITH_RULE_KEYS)
     geo = geometry(m, {})
-    assert len(geo["lines"]) == len(m.canvas.lines) == len(m.canvas.line_colours)
-    assert all(re.fullmatch(r"#[0-9a-fA-F]{6}", ln["colour"]) for ln in geo["lines"])
+    assert len(geo["lines"]) == len(m.canvas.lines) == len(m.canvas.line_colors)
+    assert all(re.fullmatch(r"#[0-9a-fA-F]{6}", ln["color"]) for ln in geo["lines"])
     assert geo["width"] == m.canvas.s["line_width"]
     assert geo["stations"]["count"]["name"] == "Counting"
     json.dumps(geo)                                  # all plain JSON
@@ -122,11 +124,11 @@ def test_the_page_polls_state_and_keeps_the_plain_page(project):
     sources = rule_sources(project)
     plain = m.html(project, sources, every_station=True)
     page = live_page(m, project, sources, geometry(m, sources))
-    from slitherflow.livemap import LIVE_WORDING
+    from slitherflow.live.page import LIVE_WORDING
     for was, now in LIVE_WORDING:                     # the live page's own words, back as the plain page has them
         assert page.count(now) == 1
         page = page.replace(now, was)
-    from slitherflow.livemap import LIVE_CSS
+    from slitherflow.live.page import LIVE_CSS
     assert page.index(LIVE_CSS) < page.index("</head>")
     page = page.replace(LIVE_CSS, "", 1)
     head, _, tail = plain.rpartition("</body>")
@@ -168,7 +170,7 @@ def test_a_station_with_no_code_on_the_plain_page_is_left_as_it_was(project):
      "3 of 3 done · 1 running"),
 ])
 def test_a_rules_counts_for_its_panel(tmp_path, c, started, want):
-    from slitherflow.livemap import COUNTS_JS
+    from slitherflow.live.page import COUNTS_JS
     js = COUNTS_JS + f"process.stdout.write(sfCounts({json.dumps(c)}, {json.dumps(started)}));"
     (tmp_path / "counts.js").write_text(js, encoding="utf-8")
     out = subprocess.run(["node", str(tmp_path / "counts.js")], capture_output=True, text=True, encoding="utf-8")
@@ -267,6 +269,25 @@ def test_a_log_with_only_prefixed_lines_ends_once_it_is_quiet(tmp_path):
     source.status = None
     run.step(1011)
     assert run.snapshot(1011)["ended"] == "finished"
+
+
+def test_every_running_job_is_counted_once_the_log_is_quiet(tmp_path):
+    p = tmp_path / "run.log"
+    stats = "Job stats:\njob      count\n-----  -------\nalign        2\ntotal        2\n\n"
+    p.write_text(stats + "".join(f"[Mon Dec 28 10:09:30 2026]\nlocalrule align:\n    output: {s}.txt\n    jobid: {n}\n"
+                                 f"    wildcards: s={s}\n" for n, s in [(1, "a"), (2, "b")]))
+    run = LiveRun(LocalLog(p), RunState({"align"}), "none", {"align"})
+
+    def running(now):
+        run.step(now)
+        return run.snapshot(now)["rules"]["align"]["running"]
+
+    assert running(1000) == 1                                # the second block may still be being written
+    assert running(1003) == 2
+    with p.open("a") as f:
+        f.write("[Mon Dec 28 10:09:40 2026]\nFinished jobid: 1 (Rule: align)\n1 of 2 steps (50%) done\n")
+    assert running(1010) == 1                                # one job on its own is counted too
+    assert running(1020) == 1
 
 
 def test_a_plain_twin_that_comes_a_little_later_is_not_counted_twice(tmp_path):
@@ -517,7 +538,7 @@ CANNED = {"rule": "star_align", "asked": {"cpus": 8, "mem": 32 * GiB, "limit": 1
 
 
 def _node(tmp_path, js):
-    from slitherflow.livemap import DETAILS_JS, LABELS_JS
+    from slitherflow.live.page import DETAILS_JS, LABELS_JS
     (tmp_path / "d.js").write_text("const esc = t => String(t);\n" + DETAILS_JS + LABELS_JS + js, encoding="utf-8")
     out = subprocess.run(["node", str(tmp_path / "d.js")], capture_output=True, text=True, encoding="utf-8")
     assert out.returncode == 0, out.stderr
@@ -648,7 +669,7 @@ def test_running_stations_glow_on_the_live_page_only(project):
 
 
 def test_live_follows_the_viewers_setting_unless_told_a_theme():
-    from slitherflow.livemap import start_theme
+    from slitherflow.live.page import start_theme
     assert start_theme({}, None) == "auto"
     assert start_theme({"theme": "dark"}, None) == "dark"
     assert start_theme({"theme": "dark"}, "light") == "light"
@@ -662,14 +683,14 @@ def test_the_live_page_can_switch_between_light_and_dark(project):
     assert ':root.dark .fill-ink { fill: #e6edf3 }' in page and ':root.light .fill-ink { fill: #1f2328 }' in page
     assert 'sessionStorage.getItem("sf-theme") || "dark"' in page
     assert page.index('sessionStorage.getItem("sf-theme")') < page.index("</head>")    # before anything is painted
-    fixed = slitherflow.draw(SPEC_WITH_RULE_KEYS)       # a map in fixed colours can't switch: no button
+    fixed = slitherflow.draw(SPEC_WITH_RULE_KEYS)       # a map in fixed colors can't switch: no button
     assert 'id="sf-theme"' not in live_page(fixed, project, sources, geometry(fixed, sources))
     assert "sf-theme" not in m.html(project, sources)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_a_station_whose_total_may_grow_says_at_least(tmp_path):
-    from slitherflow.livemap import COUNTS_JS
+    from slitherflow.live.page import COUNTS_JS
     (tmp_path / "c.js").write_text(COUNTS_JS + 'process.stdout.write(sfCounts({total: 31, done: 31, running: 0, '
                                    'queued: 0, failed: 0, retried: 0, more: true}, true));', encoding="utf-8")
     out = subprocess.run(["node", str(tmp_path / "c.js")], capture_output=True, text=True, encoding="utf-8")
@@ -757,8 +778,8 @@ def test_follow_moves_the_view_only_when_the_running_stations_leave_its_middle(t
         return json.loads(_node(tmp_path, f"process.stdout.write(JSON.stringify(sfFollow({json.dumps(view)}, {json.dumps(boxes)})));"))
     assert to() is None                                           # nothing running or queued: stay
     assert to([480, 240, 520, 260]) is None
-    assert to([190, 240, 230, 260], [770, 90, 810, 130]) is None  # centre (500, 175): the middle 60% is 200-800, 100-400
-    assert to([880, 240, 920, 260]) == {"x": 400, "y": 0}         # too far right: centred on it, same size
+    assert to([190, 240, 230, 260], [770, 90, 810, 130]) is None  # center (500, 175): the middle 60% is 200-800, 100-400
+    assert to([880, 240, 920, 260]) == {"x": 400, "y": 0}         # too far right: centered on it, same size
     assert to([480, 40, 520, 60]) == {"x": 0, "y": -200}          # too far up
     assert to([1480, 240, 1520, 260], [1680, 440, 1720, 460]) == {"x": 1100, "y": 100}    # out of sight: their middle
 
@@ -773,7 +794,7 @@ def test_follow_is_on_the_live_page_only(project):
 # ---- Snapshot ------------------------------------------------------------------------------------------------
 def test_a_frozen_page_carries_its_snapshot_before_the_live_script():
     page = "<html><head><title>T</title></head><body><script>live</script></body></html>"
-    out = slitherflow.livemap.frozen_page(page, {"queue_note": "</script><!--"}, 1796825100)
+    out = frozen_page(page, {"queue_note": "</script><!--"}, 1796825100)
     assert out.count("window.sfFrozen = ") == 1 and out.index("sfFrozen") < out.index("live")
     assert "</script><!--" not in out and "\\u003c/script>\\u003c!--" in out
     data = re.search(r"window.sfFrozen = (.*?);</script>", out).group(1)
@@ -921,7 +942,7 @@ REAL_ESC = """const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;",
 
 def _node_esc(tmp_path, js):
     """As _node, with the page's own esc(), to check what reaches the page is escaped."""
-    from slitherflow.livemap import DETAILS_JS
+    from slitherflow.live.page import DETAILS_JS
     (tmp_path / "e.js").write_text(REAL_ESC + DETAILS_JS + js, encoding="utf-8")
     out = subprocess.run(["node", str(tmp_path / "e.js")], capture_output=True, text=True, encoding="utf-8")
     assert out.returncode == 0, out.stderr

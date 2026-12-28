@@ -35,7 +35,7 @@ add('<path d="M430,600 L430,480 L560,350" stroke-opacity="0.07" stroke-width="6"
 add('</g>')
 
 
-# ---- the snake: three parallel lines following one centreline with rounded 90-degree bends ----
+# ---- the snake: three parallel lines following one centerline with rounded 90-degree bends ----
 def offset_path(pts, d, R):
     """Path parallel to polyline pts (offset d to the left of travel), corners rounded so all offsets stay parallel."""
     n = len(pts)

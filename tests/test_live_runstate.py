@@ -1,9 +1,9 @@
 """Folding log events (and scheduler counts) into a run snapshot."""
 from datetime import datetime
 
-from runlogs import FAILED_RUN, GROUP_ERROR_RUN, LOCAL_RUN, RETRY_RUN, SLURM_RUN, STOPPED_RUN
-from slitherflow.runlog import LogReader
-from slitherflow.runstate import RunState
+from live_runlogs import FAILED_RUN, GROUP_ERROR_RUN, LOCAL_RUN, RETRY_RUN, SLURM_RUN, STOPPED_RUN
+from slitherflow.live.runlog import LogReader
+from slitherflow.live.runstate import RunState
 
 T0 = 2_000_000_000.0
 
@@ -113,7 +113,7 @@ job          count
 ---------  -------
 index_bam        2
 shrink_bam       2
-summarise        1
+summarize        1
 total            5
 
 SLURM run ID: 1b2c3d4e-5f60-4a71-8b92-c3d4e5f60718
@@ -133,7 +133,7 @@ Job 0 has been submitted with SLURM jobid 4100003 (log: logs/4100003.log).
 
 
 def test_submitted_jobs_show_without_a_scheduler():
-    s, r = RunState({"index_bam", "shrink_bam", "summarise"}), LogReader()
+    s, r = RunState({"index_bam", "shrink_bam", "summarize"}), LogReader()
     feed = lambda text: s.apply(r.feed(text.encode()), received=T0)
     feed(GROUPS)
     snap = s.snapshot(now=T0)
@@ -142,7 +142,7 @@ def test_submitted_jobs_show_without_a_scheduler():
     assert s.snapshot(now=T0)["submitted"] == 1
     feed(SINGLE)
     assert s.snapshot(now=T0)["submitted"] == 2
-    feed("[Fri Dec  4 12:05:00 2026]\nFinished jobid: 0 (Rule: summarise)\n3 of 5 steps (60%) done\n")
+    feed("[Fri Dec  4 12:05:00 2026]\nFinished jobid: 0 (Rule: summarize)\n3 of 5 steps (60%) done\n")
     assert s.snapshot(now=T0)["submitted"] == 1     # its own submission, not a group's
     feed("Complete log(s): .snakemake/log/x.snakemake.log\n")
     assert s.snapshot(now=T0)["submitted"] == 0
@@ -196,7 +196,7 @@ job            count
 align_reads        2
 index_bam          2
 shrink_bam         2
-summarise          1
+summarize          1
 total              7
 
 """
@@ -205,7 +205,7 @@ SUBMIT = ("Job {uuid} has been submitted with SLURM jobid {ext} "
 
 
 def _grouped():
-    s, r = RunState({"align_reads", "index_bam", "shrink_bam", "summarise"}), LogReader()
+    s, r = RunState({"align_reads", "index_bam", "shrink_bam", "summarize"}), LogReader()
     feed = lambda text: s.apply(r.feed(text.encode()), received=T0)
     feed(GROUP_STATS)
     feed(SUBMIT.format(uuid="aaaa1111-0000-4000-8000-000000000001", ext="501").replace("...501.log", ".../501.log"))
@@ -223,7 +223,7 @@ def test_the_finished_lines_of_one_submission_fill_in_its_group():
     s, feed = _grouped()
     feed("[Fri Dec  4 12:03:40 2026]\nFinished jobid: 3 (Rule: align_reads)\nFinished jobid: 4 (Rule: index_bam)\n"
          "Finished jobid: 5 (Rule: shrink_bam)\n3 of 7 steps (43%) done\n")
-    feed("[Fri Dec  4 12:03:50 2026]\nFinished jobid: 6 (Rule: summarise)\n4 of 7 steps (57%) done\n")
+    feed("[Fri Dec  4 12:03:50 2026]\nFinished jobid: 6 (Rule: summarize)\n4 of 7 steps (57%) done\n")
     g = s.snapshot(now=T0)["groups"]["per_sample"]
     assert g["rules"] == ["align_reads", "index_bam", "shrink_bam"] and not g["partial"]
     assert s.group_rules() == {"per_sample": {"align_reads", "index_bam", "shrink_bam"}}
@@ -266,10 +266,10 @@ def test_single_jobs_make_no_group():
 def test_group_jobs_finish_from_the_log_without_a_scheduler():
     s, feed = _grouped()
     feed(SUBMIT.format(uuid="bbbb2222-0000-4000-8000-000000000001", ext="601")
-         .replace("group_per_sample_index_bam_...601.log", "group_wrap_summarise/601.log"))
-    feed("[Fri Dec  4 12:03:40 2026]\nFinished jobid: 6 (Rule: summarise)\n1 of 7 steps (14%) done\n")
+         .replace("group_per_sample_index_bam_...601.log", "group_wrap_summarize/601.log"))
+    feed("[Fri Dec  4 12:03:40 2026]\nFinished jobid: 6 (Rule: summarize)\n1 of 7 steps (14%) done\n")
     groups = s.snapshot(now=T0)["groups"]
-    assert groups["wrap"]["finished"] == 1          # the summarise group's job, though older ones were waiting
+    assert groups["wrap"]["finished"] == 1          # the summarize group's job, though older ones were waiting
     assert groups["per_sample"]["finished"] == 0
     feed("[Fri Dec  4 12:04:40 2026]\nFinished jobid: 3 (Rule: align_reads)\nFinished jobid: 4 (Rule: index_bam)\n"
          "2 of 7 steps (29%) done\n")
@@ -658,7 +658,7 @@ def test_a_group_jobs_wait_counts_for_each_of_its_rules():
 
 
 # ---- the tuning report ------------------------------------------------------------------------------------------
-from slitherflow.runstate import tune, suggest_mem_mb, suggest_runtime_min    # noqa: E402
+from slitherflow.live.runstate import tune, suggest_mem_mb, suggest_runtime_min    # noqa: E402
 
 MiB, GiB = 1 << 20, 1 << 30
 

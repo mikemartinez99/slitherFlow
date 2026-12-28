@@ -7,56 +7,54 @@
 
 ## Draw your first map
 
-Point slitherFlow at the folder you normally run Snakemake from:
+Give slitherFlow the folder you normally run Snakemake from:
 
 ```shell
-slitherflow auto /path/to/my-pipeline --png
+slitherflow /path/to/my-pipeline --png
 ```
 
-That writes three files to your current folder:
+It writes three files to the folder you're in:
 
 | File | What it is |
 |---|---|
-| `my-pipeline_subway.yaml` | The draft map, which you'll edit |
-| `my-pipeline_subway.svg` | The map |
-| `my-pipeline_subway.png` | The map as an image |
+| `my-pipeline_subway.yaml` | The map as text, for you to edit |
+| `my-pipeline_subway.svg` | The map, as an SVG |
+| `my-pipeline_subway.png` | The map, as a PNG |
 
-If your pipeline needs a particular config file or profile to build its graph, put Snakemake's arguments after `--`:
-
-```shell
-slitherflow auto /path/to/my-pipeline --png -- --configfile config/test.yaml
-```
-
-Then edit the YAML and re-draw it. See [Editing the map](guide/editing.md).
+If Snakemake needs a config file or profile to run your pipeline, add those arguments after `--`:
 
 ```shell
-slitherflow render my-pipeline_subway.yaml --png --pdf
+slitherflow /path/to/my-pipeline --png -- --configfile config/test.yaml
 ```
 
-To see each change as you make it, open a live preview in your browser instead. It redraws every time you save the YAML:
+Now open the YAML file and change something, such as a station's `name`. Then give slitherFlow the file to draw the map again:
 
 ```shell
-slitherflow preview my-pipeline_subway.yaml
+slitherflow my-pipeline_subway.yaml --png --pdf
 ```
 
-!!! note "Your edits are safe"
-    Running `auto` again won't overwrite your edits. It only writes a new draft if the YAML file doesn't exist yet, or if you pass `--overwrite-spec`.
+[Editing the map](guide/editing.md) shows what else you can change. If steps are missing because your config switches them off, see [Show every optional step](guide/drafting.md#show-every-optional-step).
 
-If some steps are missing because your config switches them off, see [Show every optional step](guide/drafting.md#show-every-optional-step).
+!!! note
+    Giving slitherFlow the folder again keeps your edits. To throw them away and start from a new draft, add `--overwrite-spec`.
 
-## Try it on the bundled example
+If you've used slitherFlow before, `slitherflow auto` and `slitherflow render` [still work](reference/cli.md#older-commands).
 
-The repository includes a saved rule graph from the GDSC miRNA-seq pipeline, so you can try slitherFlow without Snakemake or the pipeline itself. Download it and draw the map:
+<span id="try-it-on-the-bundled-example"></span>
+
+## Try it without a pipeline
+
+You can draw a map from a saved rule graph, without Snakemake or the pipeline itself. This one is from the GDSC miRNA-seq pipeline:
 
 ```shell
 curl -LO https://raw.githubusercontent.com/mikemartinez99/slitherFlow/main/examples/mirnaseq/rulegraph.dot
 slitherflow auto GDSC-miRNAseq-analysis-pipeline --rulegraph rulegraph.dot --png
 ```
 
-In a clone, skip the download and pass `--rulegraph examples/mirnaseq/rulegraph.dot` from the `slitherFlow` folder.
+There's no pipeline folder here, only a name for the map's title, so the command needs the word `auto`.
 
-The result looks like this:
+You should get this:
 
 ![miRNA-seq draft map](examples/mirnaseq/mirnaseq_draft.png)
 
-It's a reasonable start, but names like "Mirbase padded aln" come straight from the rule names, and there are no tools or output files yet. [Editing the map](guide/editing.md) covers how to fix that.
+It's a start, but names like "Mirbase padded aln" come straight from the rule names, and there are no tools or output files yet. You add those by [editing the map](guide/editing.md).

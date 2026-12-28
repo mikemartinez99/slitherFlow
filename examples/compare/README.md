@@ -51,7 +51,7 @@ The last one prints:
 --compare: 2 rule(s) found by --scan aren't used by the current config, marked optional: fast_correction, validate
 ```
 
-Render any of them with `slitherflow render compare.yaml --png`. The outputs are saved in this folder.
+Render any of them with `slitherflow compare.yaml --png`. The outputs are saved in this folder.
 
 ## The rule graphs
 

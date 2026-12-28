@@ -2,8 +2,8 @@
 SLURM executor plugin); the paths, IDs and names are made up."""
 from datetime import datetime
 
-from slitherflow.runlog import LogReader
-from runlogs import (CONSOLE_RUN, FAILED_RUN, GROUP_ERROR_RUN, LOCAL_RUN, ORPHAN_CONSOLE, RETRY_RUN, SLURM_MESSAGES,
+from slitherflow.live.runlog import LogReader
+from live_runlogs import (CONSOLE_RUN, FAILED_RUN, GROUP_ERROR_RUN, LOCAL_RUN, ORPHAN_CONSOLE, RETRY_RUN, SLURM_MESSAGES,
                      SLURM_RUN, STOPPED_RUN, console)
 
 
@@ -140,6 +140,28 @@ def test_a_later_stats_table_replaces_the_counts():
 
 def test_timestamps():
     assert {"t": "time", "at": datetime(2026, 12, 4, 12, 1, 22)} in events("[Fri Dec  4 12:01:22 2026]\n")
+
+
+def test_a_quiet_log_gives_up_its_newest_job():
+    """Nothing is written after the newest job's block until a job finishes, so it has to be read before that."""
+    r = LogReader()
+    first = "rule align:\n    jobid: 4\n    wildcards: s=b\n"
+    second = "rule align:\n    jobid: 2\n    wildcards: s=a\n"
+    assert [e["job"] for e in r.feed((first + second).encode())] == ["4"]
+    assert r.release() == [{"t": "start", "job": "2", "rule": "align", "wildcards": "s=a"}]
+    assert r.release() == []                             # once only
+    assert r.feed(b"    resources: mem_mb=10\nFinished jobid: 2 (Rule: align)\n") == [
+        {"t": "done", "job": "2", "rule": "align"}]
+
+
+def test_a_block_still_being_written_is_not_given_up():
+    r = LogReader()
+    r.feed(b"rule align:\n    output: a.txt\n")
+    assert r.release() == []                             # no jobid yet
+    r.feed(b"    jobid: 2\n    wildc")
+    assert r.release() == []                             # in the middle of a line
+    r.feed(b"ards: s=a\n")
+    assert r.release() == [{"t": "start", "job": "2", "rule": "align", "wildcards": "s=a"}]
 
 
 def test_an_open_block_is_flushed_at_the_end():

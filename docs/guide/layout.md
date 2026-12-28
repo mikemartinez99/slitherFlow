@@ -5,27 +5,26 @@
   if (location.hash === "#portrait-maps") location.replace("../output/" + location.hash);
 </script>
 
-slitherFlow spaces stations automatically, but you can take control when you need to.
+slitherFlow places everything for you. When the result is crowded, or just not how you'd draw it, these keys in the YAML file move things.
 
 ## Moving things around
 
 | Key | Applies to | Effect |
 |---|---|---|
-| `row` | line | Moves a whole line up or down. Negative rows are above the trunk, and fractions are fine. |
-| `x` | station | Pins a station to an exact horizontal position. Stations with an `x` are never moved automatically. |
-| `gap` | station | Adds extra space before a station, while keeping the automatic spacing. |
-| `label: above` / `below` | station | Forces the side of a station's label. |
-| `dx`, `dy` | output icon | Nudges a file icon. |
+| `row` | line | Moves the whole line up or down. Negative rows are above the trunk. Fractions work, such as `-0.6`. |
+| `x` | station | Puts the station at an exact horizontal position, and keeps it there. |
+| `gap` | station | Adds space before the station. |
+| `label: above` / `below` | station | Picks which side its label goes on. |
+| `dx`, `dy` | output icon | Moves the icon right and down, in pixels. |
 
 ## Overlap check
 
-Every render checks for overlapping labels, icons and lines, and prints anything it finds. With `--strict`, it exits with an error instead, which is useful in CI.
+Each time it draws a map, slitherFlow lists any labels, icons and lines that overlap. It has to estimate how wide text is, so look at the map yourself too.
 
-!!! note
-    The check estimates text widths, so always look at the final image too.
+With `--strict`, an overlap is an error, which is useful if you draw the map in CI.
 
 ## Tips
 
-- A line that joins another line comes in at 45° if there's room (at 90° on a [portrait map](output.md#portrait-maps)). Give it a `row` just outside the line it joins. Where lines cross, the joining line gets a white outline so the crossing reads like a bridge.
-- If branches crowd each other, spread them out with `row`, or space out their stations with `x` or `gap`.
-- To change spacing across the whole map, override `spacing`, `branch_spacing` or `row_height` under [`style`](../reference/spec.md#style).
+- If branches crowd each other, give them different `row`s first. If that isn't enough, space out their stations with `gap`.
+- When one line joins another, put it on a `row` just outside the line it joins. It then comes in at 45° if there's room, or at 90° on a [portrait map](output.md#portrait-maps).
+- If the whole map is too tight or too spread out, change `spacing`, `branch_spacing` or `row_height` under [`style`](../reference/spec.md#style).

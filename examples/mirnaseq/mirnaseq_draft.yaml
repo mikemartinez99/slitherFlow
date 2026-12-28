@@ -1,10 +1,10 @@
 # Starter slitherFlow spec generated from `snakemake --rulegraph`.
 # Rename stations, add tools/outputs, regroup lines and tune rows, then render with:
-#   slitherflow render this.yaml -o map.svg --png --pdf
+#   slitherflow this.yaml --png --pdf
 
 title: "GDSC-miRNAseq-analysis-pipeline"
 subtitle: "v1.0  ·  Snakemake"
-palette: okabe-ito             # line colours: okabe-ito, tol-bright, tol-vibrant, tol-muted, ibm, tab10, or a list of colours
+palette: okabe-ito             # line colors: okabe-ito, tol-bright, tol-vibrant, tol-muted, ibm, tab10, or a list of colors
 input: {label: "Input", sublabel: "", file: "IN"}   # file: text on the input icon, e.g. "FASTQ", "CSV", "NC"
 
 trunk:                      # steps every run goes through
@@ -46,25 +46,25 @@ lines:
     to: "none"
     stations:
       - {name: "Make fastqc config", tool: "", rule: make_fastqc_config}
-  branch5:                    # branch of line3 (same colour and legend entry)
+  branch5:                    # branch of line3 (same color and legend entry)
     from: {line: line3, station: "Mirbase padded aln"}
     row: -0.6            # negative = above the trunk
     to: "none"
     stations:
       - {name: "Mature mirbase stats", tool: "", rule: mature_mirbase_stats}
-  branch6:                    # branch of line2 (same colour and legend entry)
+  branch6:                    # branch of line2 (same color and legend entry)
     from: {line: line2, station: "Collapsed hairpin aln"}
     row: 1.6
     to: "none"
     stations:
       - {name: "Hairpin stats", tool: "", rule: hairpin_stats}
-  branch7:                    # branch of line3 (same colour and legend entry)
+  branch7:                    # branch of line3 (same color and legend entry)
     from: {line: line3, station: "Genome alignment"}
     row: -1.2            # negative = above the trunk
     to: "terminus"
     stations:
       - {name: "Genome featureCounts", tool: "", rule: genome_featureCounts}
-  branch8:                    # branch of line2 (same colour and legend entry)
+  branch8:                    # branch of line2 (same color and legend entry)
     from: {line: line2, station: "Mirtop"}
     row: 0.4
     to: "none"

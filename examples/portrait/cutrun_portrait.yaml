@@ -1,6 +1,6 @@
 # The CUT&RUN map (examples/cutrun) drawn running down the page: the same spec with `orientation: portrait`,
 # and without the landscape map's pinned x positions, so the automatic layout places the stations.
-# Render:  slitherflow render examples/portrait/cutrun_portrait.yaml --png --pdf
+# Render:  slitherflow examples/portrait/cutrun_portrait.yaml --png --pdf
 
 orientation: portrait
 

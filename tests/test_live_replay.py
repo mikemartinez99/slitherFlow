@@ -8,12 +8,12 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from runlogs import LOCAL_RUN
-from slitherflow.follow import LocalLog
-from slitherflow.livemap import start_live_server
-from slitherflow.replay import ReplayRun, Timeline, read_all
-from slitherflow.runlog import LogReader
-from slitherflow.runstate import RunState
+from live_runlogs import LOCAL_RUN
+from slitherflow.live.follow import LocalLog
+from slitherflow.live.server import start_live_server
+from slitherflow.live.replay import ReplayRun, Timeline, read_all
+from slitherflow.live.runlog import LogReader
+from slitherflow.live.runstate import RunState
 
 RULES = {"download", "make_samples"}
 
@@ -203,7 +203,7 @@ def test_read_all_over_ssh_waits_for_the_whole_file(tmp_path, monkeypatch):
 
 def test_a_replay_over_ssh_reads_the_whole_log_then_stops_following(tmp_path, monkeypatch):
     import os
-    from slitherflow import follow
+    from slitherflow.live import follow
     if os.name == "nt":
         pytest.skip("the fake ssh is a bash script")
     monkeypatch.setattr(follow, "SSH", [os.path.join(os.path.dirname(__file__), "data", "fakessh")])

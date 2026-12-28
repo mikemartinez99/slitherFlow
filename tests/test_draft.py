@@ -222,3 +222,16 @@ def test_loop_no_source_leads_to_is_broken_too():
     text = slitherflow.spec_from_rulegraph(dot)
     assert "#   - scenario -> run" in text
     slitherflow.render(yaml.safe_load(text))
+
+
+def test_a_branch_off_the_part_cut_from_a_line_leaves_the_new_line():
+    """No line ends at the terminus here, so one is cut after its last input to it. A branch that left the part cut
+    off has to name the line that part is on now, or the draft can't be drawn."""
+    edges = ["a b", "a c", "a d", "b e", "c end", "b end", "e f", "e g", "f h", "d i", "c j", "end all"]
+    names = sorted({n for e in edges for n in e.split()})
+    dot = "\n".join([f'{k}[label = "{n}"];' for k, n in enumerate(names)]
+                    + [f"{names.index(a)} -> {names.index(b)}" for a, b in map(str.split, edges)])
+    spec = yaml.safe_load(slitherflow.spec_from_rulegraph(dot))
+    branch = next(ln for ln in spec["lines"].values() if ln["stations"][0]["rule"] == "g")
+    assert "E" in [st["name"] for st in spec["lines"][branch["from"]["line"]]["stations"]]
+    slitherflow.render(spec)

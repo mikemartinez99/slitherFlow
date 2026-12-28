@@ -8,8 +8,8 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
-from slitherflow import follow
-from slitherflow.follow import LocalLog, RemoteLog, job_file, open_log
+from slitherflow.live import follow
+from slitherflow.live.follow import LocalLog, RemoteLog, job_file, open_log
 
 FAKESSH = os.path.join(os.path.dirname(__file__), "data", "fakessh")
 
@@ -377,8 +377,8 @@ def test_a_remote_log_reads_many_files_in_one_command():
 
 
 def _remote_run(log, events):
-    from slitherflow.livemap import LiveRun
-    from slitherflow.runstate import RunState
+    from slitherflow.live.run import LiveRun
+    from slitherflow.live.runstate import RunState
     run = LiveRun(log, RunState({"r"}), "none", {"r"})
     run.state.apply(events, received=0)
     return run

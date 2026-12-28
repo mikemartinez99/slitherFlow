@@ -1,27 +1,20 @@
 # Editing the map
 
-The draft is a YAML file. Edit it, and slitherFlow redraws the map. The examples below take pieces of the miRNA-seq draft and improve them. For every option, see the [spec reference](../reference/spec.md).
-
-## Edit with a live preview
-Instead of re-rendering after every change, open a live view of the map:
+Your map is a YAML file, which slitherFlow calls the spec. Change the file, then draw the map again:
 
 ```shell
-slitherflow preview my-pipeline_subway.yaml
+slitherflow my-pipeline_subway.yaml --png --pdf
 ```
 
-It opens in your browser and redraws every time you save the YAML. It lists any overlaps, or the error in the spec if there is one. Point at the map to read off the `x` and `row` there, and click to copy `x: <number>`, ready to paste into a station. Press Ctrl-C in the terminal to stop it.
+If anything on the map overlaps, or there's a mistake in the YAML, it tells you what and where.
 
-When you're done, draw the final files:
-
-```shell
-slitherflow render my-pipeline_subway.yaml --png --pdf
-```
+This page covers the changes you're most likely to make, with examples from the miRNA-seq and CUT&RUN maps. The [spec reference](../reference/spec.md) lists everything else.
 
 ## Stations
 
 ### Rename steps and add tools
 
-Every station has a `name` and a `tool`. The tool is shown in smaller grey text under the name.
+Give each station a readable `name`, and a `tool` to show in gray under it:
 
 ```yaml
   isomirs:
@@ -33,11 +26,11 @@ Every station has a `name` and a `tool`. The tool is shown in smaller grey text 
       - {name: "Isomir annotation", tool: "miRtop"}
 ```
 
-You can rename line IDs too (`line2` → `isomirs`). Just update every place that refers to them.
+The draft calls its lines `line1`, `line2` and so on. You can rename those too, as `isomirs` is here, if you also change every place that mentions them.
 
 ### Show output files
 
-Add `outputs` to a station to draw a file icon connected to it:
+Add `outputs` to draw a file icon next to a station:
 
 ```yaml
       - name: "Isomir table"
@@ -49,7 +42,7 @@ If an icon lands in an awkward spot, nudge it with `dx` and `dy`.
 
 ### Mark optional steps
 
-A station with `optional: true` is drawn with a dashed circle. A line with `optional: true` is drawn dashed, and "(optional)" is added to its legend entry.
+Add `optional: true` to a station to give it a dashed circle, or to a line to draw the whole line dashed and say so in the legend.
 
 ```yaml
       - {name: "PCA", tool: "R", optional: true}
@@ -64,15 +57,17 @@ A station with `optional: true` is drawn with a dashed circle. A line with `opti
 
 ## Lines
 
-### Change colours
+<span id="change-colours"></span><!-- keeps older links to this section working -->
 
-Lines use the colour-blind-friendly [Okabe-Ito palette](../reference/spec.md#colour-palettes) by default. To recolour every line at once, pick another palette (or list your own colours):
+### Change colors
+
+The default colors are the [Okabe-Ito palette](../reference/spec.md#color-palettes), which is safe for color-blind readers. To change them all at once, name another palette or list your own colors:
 
 ```yaml
 palette: tol-bright      # okabe-ito, tol-bright, tol-vibrant, tol-muted, ibm or tab10
 ```
 
-To try one without editing the spec, use `slitherflow render my-pipeline_subway.yaml --palette tol-vibrant`.
+To try one without editing the file, use `slitherflow my-pipeline_subway.yaml --palette tol-vibrant`.
 
 Here's the CUT&RUN draft in each palette:
 
@@ -100,9 +95,9 @@ Here's the CUT&RUN draft in each palette:
 
     ![CUT&RUN draft drawn with the tab10 palette](../examples/palettes/tab10.png)
 
-`okabe-ito`, the `tol-` palettes and `ibm` are colour-blind safe; `tab10` isn't. See [Colour palettes](../reference/spec.md#colour-palettes) for every colour in each one.
+All of these are color-blind safe except `tab10`.
 
-Set `color` on a line to give just that line its own colour:
+To change one line, set its `color`:
 
 ```yaml
   genome:
@@ -112,7 +107,7 @@ Set `color` on a line to give just that line its own colour:
 
 ### Branches
 
-A branch splits off a station partway along another line. It uses its parent line's colour and legend entry, unless you give it its own `name` and `color`.
+A branch splits off partway along another line. It shares that line's color and legend entry, unless you give it its own `name` and `color`.
 
 ```yaml
   mature:
@@ -123,12 +118,12 @@ A branch splits off a station partway along another line. It uses its parent lin
 
 ### Connect lines together
 
-By default a line just stops at its last station. Use `to` to send it somewhere:
+A line stops at its last station unless you use `to` to send it somewhere:
 
-- `to: terminus`: the line runs into the end station.
-- `to: {line: peaks, station: "Peak filtering"}`: the line joins a station on another line.
+- `to: terminus` takes it to the end station.
+- `to: {line: peaks, station: "Peak filtering"}` joins it to a station on another line.
 
-When a step also feeds into a station on a different line, add `feeds` to that step. This one is from the CUT&RUN draft, where the filtered alignments also go straight into the FRiP calculation:
+If a step partway along a line is also used by another line, connect the two with `feeds`. In the CUT&RUN draft, the filtered alignments also go into the FRiP calculation:
 
 ```yaml
     - {name: "Filter alignment", tool: "", rule: filter_alignment, feeds: [{line: line1, station: "Calc frip"}]}
@@ -136,15 +131,15 @@ When a step also feeds into a station on a different line, add `feeds` to that s
 
 ### The end station
 
-The terminus is the big station at the right edge of the map, usually something like a MultiQC report. Add `file` to give it an output icon:
+The `terminus` is the big station at the right-hand end, often a MultiQC report. Add `file` to give it an output icon:
 
 ```yaml
 terminus: {name: "MultiQC", sublabel: "QC report", row: 1, file: "HTML"}
 ```
 
-## Title and style
+<span id="titles-notes-and-style"></span>
 
-### Titles, notes and style
+## Title and style
 
 ```yaml
 title: "GDSC miRNA-seq pipeline"
@@ -155,4 +150,4 @@ footnote: "PCA runs only when there are enough samples."
 style: {font: "Helvetica", line_width: 8}
 ```
 
-Next: [Layout](layout.md) for moving things around, and [Output formats](output.md) for dark mode, portrait maps and READMEs.
+To move things around, see [Layout](layout.md). For dark mode, portrait maps and READMEs, see [Output formats](output.md).
