@@ -113,7 +113,7 @@ def logs_in(folder, **texts):
     folder.mkdir(parents=True, exist_ok=True)
     for name, text in texts.items():
         p = folder / f"{name[1:]}.snakemake.log"
-        p.write_text(text)
+        p.write_bytes(text.encode())                        # as is: Windows would write \r\n
         os.utime(p, (int(name[1:]),) * 2)
     return folder
 
