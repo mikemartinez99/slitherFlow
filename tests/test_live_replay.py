@@ -171,18 +171,22 @@ def test_state_over_http_never_runs_the_scheduler_and_rejects_bad_times(tmp_path
         srv.server_close()
 
 
-def test_scrubbing_a_ten_thousand_job_log_takes_milliseconds(tmp_path):
+def test_scrubbing_a_long_log_does_not_read_it_all_again(tmp_path, monkeypatch):
     t0 = time.perf_counter()
     r = replay(tmp_path, big_log(10_000), rules={"trim", "align", "count"})
     built = time.perf_counter() - t0
+    applied, apply = [], RunState.apply
+    monkeypatch.setattr(RunState, "apply", lambda self, events, **k: applied.append(1) or apply(self, events, **k))
     end = r.timeline.end
-    slow, rnd = 0.0, random.Random(3)
+    slow, most, rnd = 0.0, 0, random.Random(3)
     for at in [rnd.uniform(0, end) for _ in range(40)] + [end, 0, end * 0.999]:
+        applied.clear()
         t = time.perf_counter()
         r.snapshot(at=at)
-        slow = max(slow, time.perf_counter() - t)
-    print(f"\n10,000 jobs: built in {built:.2f} s, slowest snapshot {slow * 1000:.1f} ms")
-    assert slow < 0.1 and built < 15
+        slow, most = max(slow, time.perf_counter() - t), max(most, len(applied))
+    print(f"\n10,000 jobs: built in {built:.2f} s, slowest snapshot {slow * 1000:.1f} ms, {most} events")
+    assert most <= r.timeline.every < len(r.timeline.events) / 20      # from the nearest checkpoint, not the start
+    assert slow < built / 5                                            # not a fixed time: some computers are slow
 
 
 def test_read_all_over_ssh_waits_for_the_whole_file(tmp_path, monkeypatch):
