@@ -30,9 +30,9 @@ def fragment(cx, cy, r, seed):
     rnd = random.Random(seed)
     add(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#ffffff" fill-opacity="0.025"/>')
     add(f'<g transform="rotate({rnd.choice([-90, 0, 0, 90, 180])} {cx} {cy})">')
-    colours = rnd.sample([GREEN, ORANGE, PINK, SKY], 2)
+    colors = rnd.sample([GREEN, ORANGE, PINK, SKY], 2)
     s = r * 0.55
-    for k, col in enumerate(colours):
+    for k, col in enumerate(colors):
         dy = (k - 0.5) * 12
         up = rnd.choice([-1, 1])
         x0, x1 = cx - s, cx - s * 0.15

@@ -1,37 +1,62 @@
 # Interactive page
 
-`--html` writes an interactive page next to the map. When you point at a station, it shows the Snakemake rule behind that station. Click a station to keep its rule open: you can then scroll it, copy the code, or copy a link to that step. Press Esc or × to close it. The page fills the window: zoom with the + / − / Fit buttons, a pinch, Ctrl or ⌘ + scroll, a double-click or the `+`, `-` and `0` keys, and drag, scroll or use the arrow keys to move around a big map. The ? button (or the `?` key) lists all of this on the page. Printing the page prints the whole map. On a phone, a wide map starts at its left end, big enough to read; Fit shows the whole map.
+Add `--html` to get a web page of your map. Point at a station and it shows the Snakemake rule behind it, so readers can go from the figure to the code.
 
 ![The miRNA-seq map's interactive page, with the Trimming station's rule pinned open](../examples/interactive/mirnaseq_trimming.png)
 
-*The [miRNA-seq map](../examples.md#mirna-seq) after clicking the Trimming station: the panel shows rule `trimming` from the pipeline's `Snakefile`, with buttons to copy the code or a link to this step. Spec: [`mirnaseq_interactive.yaml`](https://github.com/mikemartinez99/slitherFlow/blob/main/examples/interactive/mirnaseq_interactive.yaml).*
+*The [miRNA-seq map](../examples.md#mirna-seq) after clicking the Trimming station. ([YAML file](https://github.com/mikemartinez99/slitherFlow/blob/main/examples/interactive/mirnaseq_interactive.yaml))*
 
 ```shell
-slitherflow render my-pipeline_subway.yaml --html --project path/to/pipeline
-slitherflow auto path/to/pipeline --html          # auto already knows where the pipeline is
+slitherflow my-pipeline_subway.yaml --html --project path/to/pipeline
 ```
 
-- **What the page shows:** each rule's code as written, with its file and line. If the rule runs a `script:`, the page shows the script too. Nothing from outside the project folder goes on the page: a script there, or a Snakefile or .smk file that links to a file there, is left out, and `slitherflow` says which. For a rule made with `use rule a as b with:`, the page also shows rule `a`. Rules that only exist inside a `module` (`use rule * from other_workflow`) aren't found.
-- **How stations find their rule:** by their `rule:` key, which drafts now fill in:
+`--project` is the pipeline's folder, the one with the `Snakefile` or `workflow/Snakefile` in it. Without it, slitherFlow looks in the folder the YAML file is in. If you're drafting from the pipeline's folder, you don't need it:
 
-    ```yaml
-      - {name: "Trimming", tool: "cutadapt", rule: trim_reads}
-    ```
+```shell
+slitherflow path/to/pipeline --html
+```
 
-    A station without one is matched by its name, if it is still the rule's name (`trim_reads`) or the draft's version of it (`Trim reads`). The command lists any stations it couldn't match.
-- **Where the code comes from:** `--project` is the folder with the `Snakefile` (or `workflow/Snakefile`). Without it, `render` looks in the spec's folder.
-- **What you can do with the page:** it is one self-contained file, with nothing loaded from the internet. You can email it, attach it to a paper or put it on a website.
-- **Linking to a step:** a page address ending in `#rule=<rule name>`, such as `map.html#rule=trim_reads`, opens the page zoomed in on that step with its rule shown. **Copy link** gives you this address.
-- **Linking to the code:** add your repository's address to the spec, and each rule's file and line on the page links to that line on GitHub or GitLab:
+The page is a single file that loads nothing from the internet, so you can email it, attach it to a paper or put it on a website.
 
-    ```yaml
-    repo: https://github.com/me/my-pipeline
-    ```
+!!! warning "The page contains your code"
+    Anyone you give the page to can read the rules on it. It's also a copy, so write it again after you change the pipeline.
 
-    The links go to the commit the pipeline is at when you write the page, if you have pushed that commit, so the lines match. Otherwise they go to the repository's default branch, where the lines may have moved. To link to a branch or tag instead, give `repo: {url: https://github.com/me/my-pipeline, ref: v1.0}`.
+## Using the page
 
-!!! note
-    The page holds a copy of the code from when it was written, so write it again after you change the pipeline. Anyone you give the page to can read that code. The SVG, PNG and PDF don't change. Hovering only works when the page is opened in a browser, not when it is shown as an image (as GitHub shows a README's images).
+Click a station to keep its rule open. You can then scroll it, copy the code, or copy a link to that step. Press Esc or × to close it.
 
+Zoom with the buttons, a pinch, a double-click, or Ctrl or ⌘ and scroll, and drag to move around. The ? button lists the keyboard shortcuts. On a phone, a wide map opens at its left end, and Fit shows all of it. Printing the page prints the whole map.
+
+It has to be opened in a browser. If the map is shown as an image, as in a GitHub README, pointing at it does nothing.
+
+## Link to a step
+
+**Copy link** gives you an address such as `map.html#rule=trim_reads`, which opens the page zoomed in on that step with its rule showing.
+
+## Link to your repository
+
+Add the repository's address to the YAML file, and each rule on the page links to its line on GitHub or GitLab:
+
+```yaml
+repo: https://github.com/me/my-pipeline
+```
+
+If you've pushed the commit your pipeline is on, the links go to exactly that version. If not, they go to the default branch, where the lines may have moved. To choose a branch or tag, use `repo: {url: https://github.com/me/my-pipeline, ref: v1.0}`.
+
+## If a station has no code
+
+slitherFlow lists the stations it couldn't find a rule for. Drafts include each station's `rule:`, but if you added a station by hand, add the key yourself:
+
+```yaml
+  - {name: "Trimming", tool: "cutadapt", rule: trim_reads}
+```
+
+Without `rule:`, slitherFlow goes by the station's name, which works if it's still the rule's name (`trim_reads`) or the draft's version of it (`Trim reads`).
+
+??? info "What the page includes"
+    - The rule as written, with its file and line. If it runs a `script:`, the script is there too.
+    - For a rule made with `use rule a as b with:`, rule `a` as well.
+    - Nothing from outside the pipeline's folder. If a rule's script, or a `Snakefile` or `.smk` file, links to somewhere else, it's left out and slitherFlow tells you.
+    - Not rules that only exist in a `module` (`use rule * from other_workflow`), which it can't find.
 
 The interactive page was contributed by [Tom Willis](https://github.com/twillis209) in [#16](https://github.com/mikemartinez99/slitherFlow/pull/16).

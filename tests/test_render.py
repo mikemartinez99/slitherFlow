@@ -38,18 +38,19 @@ def test_readme_spec_renders_cleanly():
     assert slitherflow.check_overlaps(cv) == []
 
 
-def test_branch_inherits_parent_colour_and_legend_entry():
+def test_branch_inherits_parent_color_and_legend_entry():
     svg, _ = slitherflow.render(readme_spec())
-    qc_colour = slitherflow.PALETTE[1]                 # second non-branch line without its own colour
+    qc_color = slitherflow.PALETTE[1]                 # second non-branch line without its own color
     assert svg.count(">Quality control<") == 1          # one legend entry for qc and its branch
-    assert qc_colour in svg
+    assert qc_color in svg
 
 
 def test_explicit_x_is_never_moved():
     spec = readme_spec()
     spec["lines"]["peaks"]["stations"][1]["x"] = 1234
     _, cv = slitherflow.render(spec)
-    assert spec["lines"]["peaks"]["stations"][1]["_x"] == 1234
+    box = next(b for b, _, desc in cv.stations if desc == "station 'Peak filtering'")
+    assert (box[0] + box[2]) / 2 == 1234
 
 
 def test_overlap_check_reports_a_real_overlap():
@@ -76,8 +77,8 @@ def test_a_lone_trunk_station_is_not_reported():
     assert slitherflow.check_overlaps(cv) == []
 
 
-def line_colours(svg):
-    """Stroke colours of the legend's line swatches, in legend order."""
+def line_colors(svg):
+    """Stroke colors of the legend's line swatches, in legend order."""
     import re
     return re.findall(r'<line x1="[^"]+" y1="[^"]+" x2="[^"]+" y2="[^"]+" stroke="(#[0-9A-Fa-f]{6})" stroke-width="[^"]+" stroke-linecap', svg)
 
@@ -85,17 +86,17 @@ def line_colours(svg):
 def test_default_palette_is_okabe_ito():
     svg, _ = slitherflow.render(readme_spec())
     assert slitherflow.PALETTE == slitherflow.PALETTES["okabe-ito"]
-    assert line_colours(svg)[1] == slitherflow.PALETTES["okabe-ito"][1]     # qc: second line, no colour of its own
+    assert line_colors(svg)[1] == slitherflow.PALETTES["okabe-ito"][1]     # qc: second line, no color of its own
 
 
 @pytest.mark.parametrize("name", sorted(slitherflow.PALETTES))
-def test_named_palette_colours_the_lines(name):
+def test_named_palette_colors_the_lines(name):
     spec = readme_spec()
     spec["palette"] = name
     svg, cv = slitherflow.render(spec)
-    colours = slitherflow.PALETTES[name]
-    # peaks keeps its own colour; qc and spike take the palette's 2nd and 3rd colours; the branch shares qc's
-    assert line_colours(svg)[:3] == ["#009E73", colours[1], colours[2]]
+    colors = slitherflow.PALETTES[name]
+    # peaks keeps its own color; qc and spike take the palette's 2nd and 3rd colors; the branch shares qc's
+    assert line_colors(svg)[:3] == ["#009E73", colors[1], colors[2]]
     assert slitherflow.check_overlaps(cv) == []
 
 
@@ -103,14 +104,14 @@ def test_palette_name_ignores_case():
     spec = readme_spec()
     spec["palette"] = "Tol-Bright"
     svg, _ = slitherflow.render(spec)
-    assert line_colours(svg)[1] == slitherflow.PALETTES["tol-bright"][1]
+    assert line_colors(svg)[1] == slitherflow.PALETTES["tol-bright"][1]
 
 
 def test_custom_palette_list_is_used_and_repeats():
     spec = readme_spec()
     spec["palette"] = ["#111111", "#222222"]
     svg, _ = slitherflow.render(spec)
-    assert line_colours(svg)[:3] == ["#009E73", "#222222", "#111111"]    # third colourless line wraps round
+    assert line_colors(svg)[:3] == ["#009E73", "#222222", "#111111"]    # third colorless line wraps round
 
 
 @pytest.mark.parametrize("name", sorted(slitherflow.PALETTES))

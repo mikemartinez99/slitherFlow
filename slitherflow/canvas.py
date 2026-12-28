@@ -1,5 +1,6 @@
 """SVG drawing primitives. The canvas also records what it drew where, for the overlap check."""
 import math
+from contextlib import contextmanager
 from xml.sax.saxutils import escape
 
 from .style import ICON_H, ICON_W, THEME_ROLES, THEMES, text_width
@@ -8,25 +9,19 @@ from .style import ICON_H, ICON_W, THEME_ROLES, THEMES, text_width
 class Canvas:
     """Collects SVG elements and remembers what was drawn where, for extents and overlap checks.
 
-    Colours that change with the theme are named by role ("background", "ink", "muted", "faint", "rule"; see
-    style.THEMES) and looked up in the style. With auto_dark, each such colour also gets a class
-    (`fill-ink`, `stroke-background`, ...), which the dark-mode stylesheet in `document()` recolours."""
+    Colors that change with the theme are named by role ("background", "ink", "muted", "faint", "rule"; see
+    style.THEMES) and looked up in the style. With auto_dark, each such color also gets a class
+    (`fill-ink`, `stroke-background`, ...), which the dark-mode stylesheet in `document()` recolors."""
 
     def __init__(self, style, auto_dark=False):
         self.s = style
         self.auto_dark = auto_dark
         self.out = []
         self.texts, self.icons, self.lines, self.stations = [], [], [], []
-        self.line_colours = []    # the colour of each of `lines`, for the live map
+        self.line_colors = []    # the color of each of `lines`, for the live map
         self.terminus = None      # desc of the terminus pill, if the map has one
-        self.trunk_y = None       # y of row 0, so tools such as the preview can turn a y back into a row
-        self.portrait = False     # True if the map flows down the page: then row 0 is at x = trunk_y + offset[0]
-        self.offset = (0, 0)      # how far shift() moved what was drawn, so the preview can undo it
-        self.row_offsets = None   # portrait only: [(row, offset from row 0)], as rows aren't evenly spaced there
-        # For the interactive HTML page: while `step` is set to (key, name, rule or None) for a station (the key is
-        # unique to it), the boxes of the station and its label are noted in `hotspots` as (box, key, name, rule)
-        self.step = None
-        self.hotspots = []
+        self.hotspots = []        # for the interactive page: (box, key unique to the station, its name, its `rule:`)
+        self._hotspot = None      # the last three of those, for the station being drawn
         self.xmin = self.ymin = math.inf
         self.xmax = self.ymax = -math.inf
 
@@ -54,7 +49,7 @@ class Canvas:
         return "\n".join(head + self.out + ["</svg>"])
 
     def text(self, x, y, s, size=15, bold=False, fill="ink", anchor="middle", desc=None, track=True):
-        """fill is a theme role (default "ink") or a fixed colour."""
+        """fill is a theme role (default "ink") or a fixed color."""
         if s is None or s == "":
             return
         s = str(s)
@@ -66,9 +61,9 @@ class Canvas:
             self._extend(*box)
             self._note_hotspot(box)
         role = fill if fill in THEME_ROLES else None
-        colour = self.s[role] if role else fill
+        color = self.s[role] if role else fill
         self.out.append(f'<text x="{x:.1f}" y="{y:.1f}" font-family="{self.s["font"]}" font-size="{size}" '
-                        f'font-weight="{"700" if bold else "400"}" fill="{colour}" '
+                        f'font-weight="{"700" if bold else "400"}" fill="{color}" '
                         f'text-anchor="{anchor}"{self.themed(fill=role)}>{escape(s)}</text>')
 
     def polyline(self, pts, color, desc, dashed=False, casing=False, radius=None, casing_skip=0, casing_pts=None):
@@ -76,7 +71,7 @@ class Canvas:
         d = rounded_path(pts, r)
         lw = self.s["line_width"]
         cpts = casing_pts if casing_pts is not None else pts[casing_skip:]
-        if casing and len(cpts) >= 2:  # a halo in the background colour, so crossings read as a bridge
+        if casing and len(cpts) >= 2:  # a halo in the background color, so crossings read as a bridge
             self.out.append(f'<path d="{rounded_path(cpts, r)}" fill="none" stroke="{self.s["background"]}" '
                             f'stroke-width="{lw + 8}" stroke-linecap="round" stroke-linejoin="round"'
                             f'{self.themed(stroke="background")}/>')
@@ -84,7 +79,7 @@ class Canvas:
         self.out.append(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{lw}" '
                         f'stroke-linecap="round" stroke-linejoin="round"{da}/>')
         self.lines.append((pts, desc))
-        self.line_colours.append(color)
+        self.line_colors.append(color)
         for x, y in pts:
             self._extend(x - lw, y - lw, x + lw, y + lw)
 
@@ -97,11 +92,11 @@ class Canvas:
         self._note_hotspot((x - r, y - r, x + r, y + r))
 
     def pill(self, x, y1, y2, members, w=26, desc=""):
-        """An upright pill, w wide, centred on x and running from y1 to y2 (plus w/2 of rounded end at each end)."""
+        """An upright pill, w wide, centered on x and running from y1 to y2 (plus w/2 of rounded end at each end)."""
         self._pill((x - w / 2, y1 - w / 2, x + w / 2, y2 + w / 2), w, True, members, desc)
 
     def pill_across(self, y, x1, x2, members, w=26, desc=""):
-        """A pill lying on its side, for portrait maps: w tall, centred on y and running from x1 to x2."""
+        """A pill lying on its side, for portrait maps: w tall, centered on y and running from x1 to x2."""
         self._pill((x1 - w / 2, y - w / 2, x2 + w / 2, y + w / 2), w, False, members, desc)
 
     def _pill(self, box, w, upright, members, desc):
@@ -115,9 +110,16 @@ class Canvas:
         self._extend(*box)
         self._note_hotspot(box)
 
+    @contextmanager
+    def hotspot(self, station):
+        """Note the box of everything drawn inside this `with` block in `hotspots`, as part of `station`."""
+        self._hotspot = (id(station), station.name, station.rule)
+        yield
+        self._hotspot = None
+
     def _note_hotspot(self, box):
-        if self.step:
-            self.hotspots.append((box, *self.step))
+        if self._hotspot:
+            self.hotspots.append((box, *self._hotspot))
 
     def shift(self, dx, dy):
         """Move everything drawn so far by (dx, dy): wraps it in a translated group, and moves the recorded boxes,
@@ -134,7 +136,6 @@ class Canvas:
         self.hotspots = [(box(b), *rest) for b, *rest in self.hotspots]
         self.lines = [([(x + dx, y + dy) for x, y in pts], d) for pts, d in self.lines]
         self.xmin, self.xmax, self.ymin, self.ymax = self.xmin + dx, self.xmax + dx, self.ymin + dy, self.ymax + dy
-        self.offset = (self.offset[0] + dx, self.offset[1] + dy)
 
     def file_icon(self, cx, cy, tag, color, desc):
         w, h, f = ICON_W, ICON_H, 13
@@ -147,7 +148,7 @@ class Canvas:
                         f'stroke-width="2.2" stroke-linejoin="round"{self.themed(stroke="ink")}/>')
         tag_w = max(w + 10, text_width(tag, 11, True) + 10)
         self.out.append(f'<rect x="{cx - tag_w / 2:.1f}" y="{cy - 2:.1f}" width="{tag_w:.1f}" height="18" rx="3" fill="{color}"/>')
-        self.text(cx, cy + 12, tag, 11, True, "#ffffff", track=False)    # white on the coloured tag, in any theme
+        self.text(cx, cy + 12, tag, 11, True, "#ffffff", track=False)    # white on the colored tag, in any theme
         box = (cx - tag_w / 2, y, cx + tag_w / 2, y + h)
         self.icons.append((box, desc))
         self._extend(*box)
@@ -161,34 +162,17 @@ class Canvas:
         self.out.append(f'<line x1="{x1}" y1="{y:.1f}" x2="{x2:.1f}" y2="{y:.1f}" stroke="{self.s["rule"]}" '
                         f'stroke-width="1.5"{self.themed(stroke="rule")}/>')
 
+    def legend_line(self, x, y, color, optional=False):
+        """A short piece of line in the legend."""
+        da = f' stroke-dasharray="{self.s["dash"]}"' if optional else ""
+        self.out.append(f'<line x1="{x}" y1="{y:.1f}" x2="{x + 46}" y2="{y:.1f}" stroke="{color}" '
+                        f'stroke-width="{self.s["line_width"]}" stroke-linecap="round"{da}/>')
+
     def legend_station(self, cx, cy, optional=False):
         """The station symbol in the legend (dashed for "Optional step")."""
         da = ' stroke-dasharray="4 3"' if optional else ""
         self.out.append(f'<circle cx="{cx}" cy="{cy:.1f}" r="9" fill="{self.s["background"]}" stroke="{self.s["ink"]}" '
                         f'stroke-width="3"{da}{self.themed("background", "ink")}/>')
-
-
-class Across:
-    """Draws onto a Canvas with x and y swapped, for portrait maps. The layout works in its own coordinates, where x
-    runs along the pipeline and y across it; this turns them into the page's, where the pipeline runs downwards.
-    Only shapes go through here: text is placed by the renderer, which knows which way up it should be."""
-
-    def __init__(self, cv):
-        self.cv = cv
-
-    def polyline(self, pts, color, desc, casing_pts=None, **kw):
-        flip = [(y, x) for x, y in pts]
-        self.cv.polyline(flip, color, desc, casing_pts=None if casing_pts is None else [(y, x) for x, y in casing_pts],
-                         **kw)
-
-    def station(self, x, y, members, optional=False, desc=""):
-        self.cv.station(y, x, members, optional, desc)
-
-    def pill(self, x, y1, y2, members, w=26, desc=""):
-        self.cv.pill_across(x, y1, y2, members, w, desc)
-
-    def file_icon(self, cx, cy, tag, color, desc):
-        self.cv.file_icon(cy, cx, tag, color, desc)       # the icon itself stays upright
 
 
 def rounded_path(pts, r):

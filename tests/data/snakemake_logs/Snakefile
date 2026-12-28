@@ -1,0 +1,41 @@
+S=["a","b"]
+localrules: manifest
+rule all:
+    input: "report.txt"
+rule manifest:
+    output: "manifest.txt"
+    message: "Writing the manifest"
+    shell: "touch {output}"
+rule strip:
+    output: "strip/{s}.txt"
+    group: "sample"
+    message: "Collating {wildcards.s} stats"
+    shell: "touch {output}"
+rule umis:
+    input: "strip/{s}.txt"
+    output: "umi/{s}.txt", temp("umi/{s}.tmp")
+    log: "logs/umi_{s}.log"
+    group: "sample"
+    message: "Collating {wildcards.s} stats"
+    shell: """
+        # a comment, then a blank line
+
+        if [ {wildcards.s} = b ] && [ ! -e tried ]; then touch tried; exit 1; fi
+        touch {output}
+    """
+rule align:
+    input: "umi/{s}.txt"
+    output: "align/{s}.txt"
+    params: x="1"
+    threads: 2
+    group: "sample"
+    message: """
+        Aligning: {wildcards.s}
+        with {threads} threads
+        """
+    shell: "touch {output}"
+rule report:
+    input: expand("align/{s}.txt", s=S), "manifest.txt"
+    output: "report.txt"
+    message: "Reporting"
+    shell: "touch {output}"

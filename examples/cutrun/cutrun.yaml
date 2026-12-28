@@ -1,5 +1,5 @@
 # Hand-tuned spec for the GDSC CUT&RUN pipeline (started from `draft`, see rulegraph.dot).
-# Render:  slitherflow render examples/cutrun/cutrun.yaml --png --pdf
+# Render:  slitherflow examples/cutrun/cutrun.yaml --png --pdf
 
 title: "GDSC-CUT&RUN pipeline"
 subtitle: "v1.0  ·  Snakemake  ·  Dartmouth Genomic Data Science Core"

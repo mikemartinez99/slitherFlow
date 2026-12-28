@@ -6,8 +6,8 @@ import yaml
 
 import slitherflow
 from conftest import EXAMPLES
-from slitherflow.preview import LivePreview
-from slitherflow.render import SubwayMap
+from slitherflow.portrait import PortraitDrawing
+from slitherflow.render import lay_out
 
 PORTRAIT = EXAMPLES / "portrait" / "cutrun_portrait.yaml"
 
@@ -25,7 +25,11 @@ def size(svg):
     return int(w), int(h)
 
 
-def station_centres(cv):
+def line(layout, line_id):
+    return next(ln for ln in layout.model.lines if ln.id == line_id)
+
+
+def station_centers(cv):
     return {d: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b, _, d in cv.stations}
 
 
@@ -41,7 +45,7 @@ def test_portrait_swaps_the_layout_axes():
     to its left."""
     s = spec("portrait")
     _, cv = slitherflow.render(s)
-    c = station_centres(cv)
+    c = station_centers(cv)
     calling, filtering = c["station 'Peak calling'"], c["station 'Peak filtering'"]
     assert calling[0] == pytest.approx(filtering[0]) and calling[1] < filtering[1]    # same column, downwards
     assert c["station 'Spike-in alignment'"][0] < c["station 'Trimming'"][0] < c["station 'Fingerprints'"][0]
@@ -49,15 +53,15 @@ def test_portrait_swaps_the_layout_axes():
 
 def test_station_layout_matches_the_canvas_after_the_shift():
     """The map is moved under the title after it is drawn; the recorded boxes (used by the overlap check) must move
-    with it, so each station's box is centred on its layout position, swapped and offset."""
-    s = spec("portrait")
-    _, cv = slitherflow.render(s)
-    c = station_centres(cv)
-    dx, dy = cv.offset
-    for st in s["lines"]["qc"]["stations"]:
-        assert c[f"station '{st['name']}'"] == pytest.approx((st["_y"] + dx, st["_x"] + dy))
+    with it, so each station's box is centered on its layout position, swapped and offset."""
+    svg, cv = slitherflow.render(spec("portrait"))
+    c = station_centers(cv)
+    dx, dy = map(float, re.search(r'<g transform="translate\((.*?),(.*?)\)">', svg).groups())
+    stations = line(lay_out(spec("portrait")), "qc").stations
+    assert stations
+    for st in stations:
+        assert c[f"station '{st.name}'"] == pytest.approx((st.y + dx, st.x + dy), abs=0.001)
     assert cv.xmin >= cv.s["margin"] - 0.5
-    assert f'<g transform="translate({dx:.3f},{dy:.3f})">' in slitherflow.render(spec("portrait"))[0]
 
 
 def test_title_and_legend_are_not_shifted():
@@ -97,8 +101,10 @@ def test_output_dx_dy_are_on_the_page():
 
 
 def test_draw_orientation_overrides_the_spec():
-    assert slitherflow.draw(spec(), orientation="portrait").canvas.portrait
-    assert not slitherflow.draw(spec("portrait"), orientation="landscape").canvas.portrait
+    w, h = size(slitherflow.draw(spec(), orientation="portrait").svg)
+    assert h > w
+    w, h = size(slitherflow.draw(spec("portrait"), orientation="landscape").svg)
+    assert w > h
 
 
 def test_unknown_orientation_is_an_error():
@@ -178,8 +184,7 @@ def test_optional_step_without_tool_keeps_landscape_layout():
                        "b1": {"from": {"line": "t", "station": "P"}, "row": 1,
                               "stations": [{"name": "Opt first", "optional": optional}]},
                        "b2": {"from": {"line": "t", "station": "P"}, "row": 2, "stations": [{"name": "Far"}]}}}
-        slitherflow.render(s)
-        return s["lines"]["b1"]["stations"][0]["_x"]
+        return line(lay_out(s), "b1").stations[0].x
     assert first_x(True) == first_x(False)
 
 
@@ -189,17 +194,6 @@ def test_cli_portrait_flag(tmp_path):
     slitherflow.main(["render", str(path), "--portrait"])
     w, h = size((tmp_path / "map.svg").read_text(encoding="utf-8"))
     assert h > w
-
-
-def test_preview_reports_portrait_geometry(tmp_path):
-    path = tmp_path / "map.yaml"
-    path.write_text(yaml.safe_dump(spec("portrait")), encoding="utf-8")
-    state = LivePreview(path).state()
-    m = slitherflow.draw(spec("portrait"))
-    assert state["portrait"] is True and state["offset"] == list(m.canvas.offset)
-    assert state["row_offsets"] == [list(r) for r in m.canvas.row_offsets]
-    landscape = LivePreview(path, orientation="landscape").state()
-    assert landscape["portrait"] is False and landscape["offset"] == [0, 0]
 
 
 PORTRAIT_BASE = {"orientation": "portrait", "input": {"file": "FQ"}}
@@ -271,14 +265,12 @@ def test_portrait_lines_turn_at_right_angles():
                    "br": {"from": {"line": "up", "station": "U1"}, "row": -2, "stations": [{"name": "B"}]},
                    "jn": {"from": "input", "row": 2, "to": {"line": "q", "station": "Q2"},
                           "stations": [{"name": "J"}]}}}
-    m = SubwayMap(s)
-    m.lay_out()
-    paths = list(m.paths.values()) + [pts for pts, *_ in m.feeds]
+    layout = lay_out(s)
+    paths = [ln.path for ln in layout.model.lines] + [feed.path for feed in layout.feeds]
     for pts in paths:
         for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
             assert abs(x1 - x2) < 1e-6 or abs(y1 - y2) < 1e-6, pts
-    m.draw()
-    assert slitherflow.check_overlaps(m.cv) == []
+    assert overlaps_in(layout) == []
 
 
 def test_station_a_crossing_would_run_through_is_pushed_along():
@@ -290,9 +282,10 @@ def test_station_a_crossing_would_run_through_is_pushed_along():
         "far": {"from": {"line": "m", "station": "B"}, "row": 3, "stations": [{"name": "Far step"}]}}}
     _, cv = slitherflow.render(s)
     assert slitherflow.check_overlaps(cv) == []
-    assert s["lines"]["near"]["stations"][0].get("_push", 0) > 0
-    near_x = s["lines"]["near"]["stations"][0]["_x"]
-    assert near_x > s["lines"]["m"]["stations"][1]["_x"]
+    layout = lay_out(s)
+    near = line(layout, "near").stations[0]
+    assert near.push > 0
+    assert near.x > line(layout, "m").stations[1].x
 
 
 def _both_sides(case, tool):
@@ -327,11 +320,9 @@ def test_station_met_on_both_sides_keeps_its_label_clear(case, tool):
     """When lines meet a station on both sides, its label can't move out of the way, so the line on the label's
     side crosses the rows a little before (or after) the station and comes in with a short 45-degree leg."""
     s = {**PORTRAIT_BASE, **_both_sides(case, tool)}
-    m = SubwayMap(s)
-    m.lay_out()
-    m.draw()
-    assert slitherflow.check_overlaps(m.cv) == []
-    paths = list(m.paths.values()) + [pts for pts, *_ in m.feeds]
+    layout = lay_out(s)
+    assert overlaps_in(layout) == []
+    paths = [ln.path for ln in layout.model.lines] + [feed.path for feed in layout.feeds]
     diagonal = [pts for pts in paths for a, b in zip(pts, pts[1:])
                 if abs(a[0] - b[0]) > 1e-6 and abs(a[1] - b[1]) > 1e-6]
     assert len(diagonal) == 1
@@ -341,10 +332,13 @@ def _laid_out(lines, trunk=None, **more):
     s = {**PORTRAIT_BASE, "lines": lines, **more}
     if trunk:
         s["trunk"] = {"stations": trunk}
-    m = SubwayMap(s)
-    m.lay_out()
-    m.draw()
-    return m
+    return lay_out(s)
+
+
+def overlaps_in(layout):
+    drawing = PortraitDrawing(layout)
+    drawing.svg()
+    return slitherflow.check_overlaps(drawing.canvas)
 
 
 @pytest.mark.parametrize("lines,trunk", [
@@ -371,55 +365,55 @@ def _laid_out(lines, trunk=None, **more):
 ])
 def test_pushing_crossed_stations_settles(lines, trunk):
     """Pushing stations out of the way of crossings must settle quickly, not push them past each other for ever."""
-    m = _laid_out(lines, trunk)
-    assert slitherflow.check_overlaps(m.cv) == []
-    assert max(st["_x"] for ln in m.lines.values() for st in ln["stations"]) < 1000
+    layout = _laid_out(lines, trunk)
+    assert overlaps_in(layout) == []
+    assert max(st.x for ln in layout.model.lines for st in ln.stations) < 1000
 
 
 def test_trunk_line_turn_keeps_clear_of_a_side_line_station():
     """A trunk line turning off to an outer row crosses the rows between; a station there is pushed past it."""
-    m = _laid_out({"t0": {"row": -2, "stations": [{"name": "M"}]},
+    layout = _laid_out({"t0": {"row": -2, "stations": [{"name": "M"}]},
                    "x0": {"row": -1, "from": "input", "stations": [{"name": "Side step"}]}}, [{"name": "T"}])
-    assert slitherflow.check_overlaps(m.cv) == []
+    assert overlaps_in(layout) == []
 
 
 @pytest.mark.parametrize("row", [0.5, 1])
 def test_feed_lane_runs_clear_of_the_labels_beside_it(row):
     """A feed's lane runs just past the labels of the line it feeds; the rows are spaced to leave room for it."""
-    m = _laid_out({"t0": {"row": 0, "stations": [{"name": "M4"}, {"name": "M5 Align reads"}, {"name": "M6"}]},
+    layout = _laid_out({"t0": {"row": 0, "stations": [{"name": "M4"}, {"name": "M5 Align reads"}, {"name": "M6"}]},
                    "x0": {"row": row, "from": {"line": "t0", "station": "M4"},
                           "stations": [{"name": "X7", "feeds": [{"line": "t0", "station": "M6"}]}]}})
-    assert slitherflow.check_overlaps(m.cv) == []
+    assert overlaps_in(layout) == []
 
 
 def test_trunk_feed_lane_keeps_clear_of_a_row_it_passes():
-    m = _laid_out({"t0": {"stations": [{"name": "M4"}]}, "t1": {"stations": [{"name": "M5"}]},
+    layout = _laid_out({"t0": {"stations": [{"name": "M4"}]}, "t1": {"stations": [{"name": "M5"}]},
                    "x0": {"row": 1, "from": "input", "stations": [{"name": "X6"}, {"name": "X7 Call peaks"}]},
                    "x1": {"row": 2, "from": {"line": "x0", "station": "X6"}, "to": {"line": "t1", "station": "M5"},
                           "stations": [{"name": "X8"}]}},
                   [{"name": "T1"}, {"name": "T2", "feeds": [{"line": "x1", "station": "X8"}]}])
-    assert slitherflow.check_overlaps(m.cv) == []
+    assert overlaps_in(layout) == []
 
 
 def test_trunk_feed_into_its_own_row_goes_out_to_a_lane_and_back():
     """A trunk station feeding the line that runs straight on from the trunk has no room between them for a lane,
     so the feed goes out to a lane beside the row and comes back in, clear of the trunk stations after it."""
-    m = _laid_out({"t0": {"stations": [{"name": "M"}], "to": "terminus"}},
+    layout = _laid_out({"t0": {"stations": [{"name": "M"}], "to": "terminus"}},
                   [{"name": "T1", "feeds": [{"line": "t0", "station": "M"}]}, {"name": "T3"}],
                   terminus={"name": "Done"})
-    assert slitherflow.check_overlaps(m.cv) == []
+    assert overlaps_in(layout) == []
 
 
 def test_hook_counts_a_line_on_the_same_row_as_below_like_the_drawing_does():
     """The label side worked out before routing (for the hooks) must match the side the label is drawn on."""
-    m = _laid_out({"t3": {"row": 3, "stations": [{"name": "M"}]},
+    layout = _laid_out({"t3": {"row": 3, "stations": [{"name": "M"}]},
                    "x1": {"row": -0.5, "from": {"line": "t3", "station": "M"}, "stations": [{"name": "X"}]},
                    "x2": {"row": 3, "from": "input", "to": {"line": "t3", "station": "M"},
                           "stations": [{"name": "J"}]}})
-    st = m.lines["t3"]["stations"][0]
-    assert st["_label_above"]                     # the joining line on row 3 counts as below, so the label moves up
-    assert m._hook("t3", st, -0.5) > 0            # and the branch leaving upwards hooks round it
-    assert not [p for p in slitherflow.check_overlaps(m.cv) if p.startswith("label 'M'")]
+    st = line(layout, "t3").stations[0]
+    assert st.label_above                         # the joining line on row 3 counts as below, so the label moves up
+    assert layout.hook(st, -0.5) > 0            # and the branch leaving upwards hooks round it
+    assert not [p for p in overlaps_in(layout) if p.startswith("label 'M'")]
 
 
 def test_landscape_pill_boxes_are_exact_with_a_fractional_gap():

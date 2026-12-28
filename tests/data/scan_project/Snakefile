@@ -52,7 +52,7 @@ rule count:
 rule trim_stats:
     input: expand("logs/trim/{sample}.log", sample=SAMPLES)
     output: "qc/trim_stats.txt"
-    shell: "summarise ..."
+    shell: "summarize ..."
 
 rule report:
     input:

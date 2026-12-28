@@ -1,4 +1,4 @@
-"""Load a spec, draw it and check it: the one path shared by the command line, `slitherflow preview` and Python.
+"""Load a spec, draw it and check it: the one path shared by the command line and Python.
 
 In a notebook:
 
@@ -17,10 +17,10 @@ from pathlib import Path
 
 import yaml
 
-from .interactive import html_page, match_rules, rule_sources, source_link
-from .style import DEFAULT_THEME
 from .overlaps import check_overlaps
+from .page import html_page, match_rules, rule_sources, source_link
 from .render import render
+from .style import DEFAULT_THEME
 
 # rsvg-convert arguments for each output format: PNGs at 3x, so they are sharp enough to print
 CONVERT_ARGS = {".png": ["-f", "png", "-z", "3"], ".pdf": ["-f", "pdf"]}

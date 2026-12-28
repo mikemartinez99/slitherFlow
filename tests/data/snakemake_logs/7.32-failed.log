@@ -1,0 +1,112 @@
+Building DAG of jobs...
+Using shell: /bin/bash
+Provided cluster nodes: 4
+Job stats:
+job         count
+--------  -------
+align           2
+all             1
+manifest        1
+report          1
+strip           2
+umis            2
+total           9
+
+Select jobs to execute...
+
+[Mon Dec 28 11:46:52 2026]
+Job 8: Writing the manifest
+Reason: Missing output files: manifest.txt
+
+touch manifest.txt
+[Mon Dec 28 11:46:52 2026]
+
+group job sample (jobs in lexicogr. order):
+
+    [Mon Dec 28 11:46:52 2026]
+    Job 2: 
+        Aligning: a
+        with 2 threads
+        
+    Reason: Missing output files: align/a.txt; Input files updated by another job: umi/a.txt
+
+    touch align/a.txt
+
+    [Mon Dec 28 11:46:52 2026]
+    Job 4: Collating a stats
+    Reason: Missing output files: strip/a.txt
+
+    touch strip/a.txt
+
+    [Mon Dec 28 11:46:52 2026]
+    Job 3: Collating a stats
+    Reason: Missing output files: umi/a.txt; Input files updated by another job: strip/a.txt
+
+    
+        # a comment, then a blank line
+
+        if [ a = b ] && true; then touch tried; exit 1; fi
+        touch umi/a.txt umi/a.tmp
+    
+Submitted group job fb0d1f97-3048-5f8c-a12f-786751d52abd with external jobid '7672931482'.
+[Mon Dec 28 11:46:52 2026]
+
+group job sample (jobs in lexicogr. order):
+
+    [Mon Dec 28 11:46:52 2026]
+    Job 5: 
+        Aligning: b
+        with 2 threads
+        
+    Reason: Missing output files: align/b.txt; Input files updated by another job: umi/b.txt
+
+    touch align/b.txt
+
+    [Mon Dec 28 11:46:52 2026]
+    Job 7: Collating b stats
+    Reason: Missing output files: strip/b.txt
+
+    touch strip/b.txt
+
+    [Mon Dec 28 11:46:52 2026]
+    Job 6: Collating b stats
+    Reason: Missing output files: umi/b.txt; Input files updated by another job: strip/b.txt
+
+    
+        # a comment, then a blank line
+
+        if [ b = b ] && true; then touch tried; exit 1; fi
+        touch umi/b.txt umi/b.tmp
+    
+Submitted group job b896af23-53d2-5feb-b3b7-395d60acc623 with external jobid '767351440'.
+[Mon Dec 28 11:46:52 2026]
+Finished job 8.
+1 of 9 steps (11%) done
+[Mon Dec 28 11:47:02 2026]
+Error in group sample:
+    jobs:
+        rule align:
+            jobid: 5
+            output: align/b.txt
+        rule strip:
+            jobid: 7
+            output: strip/b.txt
+        rule umis:
+            jobid: 6
+            output: umi/b.txt, umi/b.tmp
+            log: logs/umi_b.log (check log file(s) for error details)
+
+Error executing group job sample on cluster (jobid: b896af23-53d2-5feb-b3b7-395d60acc623, external: 767351440, jobscript: /work/.snakemake/tmp.afjjvuah/snakejob.sample.b896af23-53d2-5feb-b3b7-395d60acc623.sh). For error details see the cluster log and the log files of the involved rule(s).
+[Mon Dec 28 11:47:02 2026]
+Finished job 4.
+[Mon Dec 28 11:47:02 2026]
+Finished job 3.
+[Mon Dec 28 11:47:02 2026]
+Finished job 2.
+4 of 9 steps (44%) done
+Removing temporary output umi/a.tmp.
+Removing output files of failed job strip since they might be corrupted:
+strip/b.txt
+Shutting down, this might take some time.
+Exiting because a job execution failed. Look above for error message
+Complete log: .snakemake/log/2026-12-28T114652.366493.snakemake.log

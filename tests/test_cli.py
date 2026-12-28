@@ -1,5 +1,8 @@
 """The command line, end to end (no Snakemake needed: every test uses a saved rule graph)."""
 import os
+import shlex
+import shutil
+import sys
 
 import pytest
 
@@ -67,6 +70,120 @@ def test_unknown_palette_flag_is_rejected(tmp_path):
 SPEC = EXAMPLES / "mirnaseq" / "mirnaseq.yaml"
 
 
+# ---- without a command: a folder or a YAML file --------------------------------------------------------------------
+
+def next_command(capsys):
+    """The command the output suggests running next, as arguments for main()."""
+    line = capsys.readouterr().out.rstrip().splitlines()[-1]
+    assert line.startswith("    slitherflow ")
+    return shlex.split(line, posix=os.name != "nt")[1:]
+
+
+@pytest.fixture
+def pipeline(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["slitherflow"])
+    (tmp_path / "my-pipeline").mkdir()
+    return tmp_path
+
+
+def test_a_folder_does_what_auto_does(pipeline):
+    slitherflow.main(["my-pipeline", "--rulegraph", DOT])
+    names = ["my-pipeline_subway.yaml", "my-pipeline_subway.svg"]
+    short = [(pipeline / name).read_bytes() for name in names]
+    for name in names:
+        (pipeline / name).unlink()
+    slitherflow.main(["auto", "my-pipeline", "--rulegraph", DOT])
+    assert [(pipeline / name).read_bytes() for name in names] == short
+
+
+@pytest.mark.parametrize("name", ["map.yaml", "map.yml", "MAP.YAML"])
+def test_a_yaml_file_does_what_render_does(pipeline, name):
+    shutil.copy(SPEC, pipeline / name)
+    slitherflow.main([name, "--theme", "dark", "-o", "short.svg"])
+    slitherflow.main(["render", name, "--theme", "dark", "-o", "long.svg"])
+    assert (pipeline / "short.svg").read_bytes() == (pipeline / "long.svg").read_bytes()
+
+
+def test_snakemake_arguments_still_reach_snakemake(pipeline, monkeypatch):
+    seen = []
+    monkeypatch.setattr("slitherflow.cli.rulegraph_from_project",
+                        lambda project, snakemake, extra: seen.append((project, extra)) or open(DOT).read())
+    slitherflow.main(["my-pipeline", "--", "--configfile", "x.yaml"])
+    assert seen == [("my-pipeline", ["--configfile", "x.yaml"])]
+
+
+def test_a_command_wins_over_a_folder_of_the_same_name(pipeline):
+    (pipeline / "draft").mkdir()
+    slitherflow.main(["draft", "my-pipeline", "--rulegraph", DOT])
+    assert not (pipeline / "my-pipeline_subway.svg").exists()
+    slitherflow.main(["./draft", "--rulegraph", DOT])
+    assert (pipeline / "draft_subway.svg").exists()
+
+
+@pytest.mark.parametrize("args, message", [
+    (["missing"], "no folder, YAML file or command called 'missing'"),
+    (["missing.yaml"], "no folder, YAML file or command called 'missing.yaml'"),
+    (["Snakefile"], "'Snakefile' isn't a folder or a .yaml file"),
+    (["--png", "my-pipeline"], "put the pipeline folder or YAML file first"),
+])
+def test_a_wrong_first_argument_says_what_to_give(pipeline, args, message):
+    (pipeline / "Snakefile").write_text("")
+    with pytest.raises(SystemExit) as exc:
+        slitherflow.main(args)
+    assert message in exc.value.code
+
+
+def test_help(capsys):
+    with pytest.raises(SystemExit) as exc:
+        slitherflow.main([])
+    assert exc.value.code == 2 and "slitherflow PIPELINE_FOLDER" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exc:
+        slitherflow.main(["--help"])
+    assert exc.value.code == 0 and "slitherflow PIPELINE_FOLDER" in capsys.readouterr().out
+
+
+# ---- the next step -------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("options, suggested", [
+    ([], []),
+    (["--theme", "dark", "--portrait"], ["--theme", "dark", "--portrait"]),
+    (["--palette", "ibm"], []),                                  # it's in the draft, where people edit it
+    (["--html"], ["--html", "--project", "my-pipeline"]),
+])
+def test_the_suggested_command_draws_the_same_map(pipeline, capsys, options, suggested):
+    slitherflow.main(["my-pipeline", "--rulegraph", DOT, "-o", "my map.svg"] + options)
+    svg = pipeline / "my map.svg"
+    drawn = svg.read_bytes()
+    svg.unlink()
+    command = next_command(capsys)
+    if os.name != "nt":                                          # Windows quotes differently
+        assert command == ["my map.yaml"] + suggested
+        slitherflow.main(command)
+        assert svg.read_bytes() == drawn
+
+
+def test_a_kept_spec_needs_the_palette_again(pipeline, capsys):
+    slitherflow.main(["my-pipeline", "--rulegraph", DOT])
+    slitherflow.main(["my-pipeline", "--rulegraph", DOT, "--palette", "ibm"])
+    assert next_command(capsys) == ["my-pipeline_subway.yaml", "--palette", "ibm"]
+
+
+def test_draft_suggests_drawing_it(pipeline, capsys):
+    slitherflow.main(["draft", "my-pipeline", "--rulegraph", DOT])
+    slitherflow.main(next_command(capsys))
+    assert (pipeline / "my-pipeline_subway.svg").exists()
+
+
+def test_run_as_a_module_it_suggests_the_module(pipeline, capsys, monkeypatch):
+    monkeypatch.setattr(sys, "argv", [os.path.join("somewhere", "slitherflow", "__main__.py")])
+    slitherflow.main(["draft", "my-pipeline", "--rulegraph", DOT])
+    assert " -m slitherflow my-pipeline_subway.yaml" in capsys.readouterr().out
+
+
+# ---- live ----------------------------------------------------------------------------------------------------------
+
+
 def test_live_needs_a_log():
     with pytest.raises(SystemExit, match="give --log .*'latest'.*ssh://host/path"):
         slitherflow.main(["live", str(SPEC)])
@@ -74,7 +191,7 @@ def test_live_needs_a_log():
 
 def test_live_wires_up_serve_live(monkeypatch):
     seen = {}
-    monkeypatch.setattr("slitherflow.cli.serve_live", lambda **kw: seen.update(kw))
+    monkeypatch.setattr("slitherflow.live.serve_live", lambda **kw: seen.update(kw))
     slitherflow.main(["live", str(SPEC), "--log", "x.log", "--no-browser"])
     assert seen["open_browser"] is False
     assert seen["scheduler"] == "auto" and seen["queue_interval"] == 20 and seen["port"] == 8000

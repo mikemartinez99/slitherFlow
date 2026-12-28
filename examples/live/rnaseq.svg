@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1188 688" width="1188" height="688">
+<rect width="1188" height="688" fill="#ffffff"/>
+<text x="48.0" y="56.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="30" font-weight="700" fill="#1f2328" text-anchor="start">DAC bulk RNA-seq pipeline</text>
+<text x="48.0" y="84.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">v2.0.3  ·  Snakemake  ·  test data, 3 samples</text>
+<path d="M418.0,371.0 L418.0,182.0 Q418.0,160.0 440.0,160.0 L673.0,160.0" fill="none" stroke="#D55E00" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M112.0,404.0 L596.0,404.0 Q618.0,404.0 633.6,419.6 L722.4,508.4 Q738.0,524.0 760.0,524.0 L1023.0,524.0 Q1045.0,524.0 1045.0,502.0 L1045.0,421.0" fill="none" stroke="#CC79A7" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M112.0,394.0 L596.0,394.0 Q618.0,394.0 640.0,394.0 L1024.0,394.0" fill="none" stroke="#E69F00" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M112.0,384.0 L596.0,384.0 Q618.0,384.0 633.6,368.4 L722.4,279.6 Q738.0,264.0 760.0,264.0 L1009.0,264.0 Q1031.0,264.0 1031.0,286.0 L1031.0,367.0" fill="none" stroke="#009E73" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="235.0" y="371.0" width="26" height="46.0" rx="13.0" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="248.0" y="440.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">Trimming</text>
+<text x="248.0" y="457.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">cutadapt</text>
+<rect x="405.0" y="371.0" width="26" height="46.0" rx="13.0" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="418.0" y="440.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">rRNA removal</text>
+<text x="418.0" y="457.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">RiboDetector</text>
+<rect x="575.0" y="371.0" width="26" height="46.0" rx="13.0" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="588.0" y="440.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">Alignment</text>
+<text x="588.0" y="457.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">HISAT2</text>
+<circle cx="798.0" cy="264.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="798.0" y="230.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">Mark duplicates</text>
+<text x="798.0" y="247.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">Picard</text>
+<circle cx="938.0" cy="264.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="938.0" y="230.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">RNA-seq metrics</text>
+<text x="938.0" y="247.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">Picard</text>
+<circle cx="798.0" cy="394.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="798.0" y="430.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">Count reads</text>
+<text x="798.0" y="447.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">featureCounts</text>
+<circle cx="938.0" cy="394.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="938.0" y="430.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">PCA</text>
+<text x="938.0" y="447.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">DESeq2 · Python</text>
+<circle cx="798.0" cy="524.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="798.0" y="560.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">Alignment stats</text>
+<text x="798.0" y="577.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">samtools</text>
+<circle cx="673.0" cy="160.0" r="11" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="673.0" y="126.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">rRNA summary</text>
+<text x="673.0" y="143.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">bash</text>
+<rect x="1020.0" y="362.0" width="36" height="64.0" rx="18.0" fill="#ffffff" stroke="#1f2328" stroke-width="3.2"/>
+<text x="1069.0" y="390.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">MultiQC</text>
+<text x="1069.0" y="409.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">QC report</text>
+<path d="M47.0,365.0 H80.0 L93.0,378.0 V423.0 H47.0 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M80.0,365.0 V378.0 H93.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<rect x="42.0" y="392.0" width="56.0" height="18" rx="3" fill="#57606a"/>
+<text x="70.0" y="406.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">FASTQ</text>
+<text x="70.0" y="336.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2328" text-anchor="middle">Input</text>
+<text x="70.0" y="352.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="middle">Paired-end reads</text>
+<path d="M1061.8,421.0 L1085.0,447.4" fill="none" stroke="#8c959f" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>
+<path d="M1089.0,449.0 H1122.0 L1135.0,462.0 V507.0 H1089.0 Z" fill="#ffffff" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1122.0,449.0 V462.0 H1135.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/>
+<rect x="1084.0" y="476.0" width="56.0" height="18" rx="3" fill="#E69F00"/>
+<text x="1112.0" y="490.0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">HTML</text>
+<line x1="48" y1="605.8" x2="1140.0" y2="605.8" stroke="#d0d7de" stroke-width="1.5"/>
+<line x1="48" y1="641.8" x2="94" y2="641.8" stroke="#009E73" stroke-width="7" stroke-linecap="round"/>
+<text x="106.0" y="646.8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Duplicates &amp; RNA metrics</text>
+<line x1="314.08000000000004" y1="641.8" x2="360.08000000000004" y2="641.8" stroke="#E69F00" stroke-width="7" stroke-linecap="round"/>
+<text x="372.1" y="646.8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Gene counts</text>
+<line x1="483.70000000000005" y1="641.8" x2="529.7" y2="641.8" stroke="#CC79A7" stroke-width="7" stroke-linecap="round"/>
+<text x="541.7" y="646.8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Alignment QC</text>
+<line x1="660.74" y1="641.8" x2="706.74" y2="641.8" stroke="#D55E00" stroke-width="7" stroke-linecap="round"/>
+<text x="718.7" y="646.8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">rRNA report</text>
+<circle cx="840.36" cy="641.8" r="9" fill="#ffffff" stroke="#1f2328" stroke-width="3"/>
+<text x="857.4" y="646.8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">Step</text>
+</svg>

@@ -5,22 +5,22 @@
 | Flag | File | Notes |
 |---|---|---|
 | (always) | `.svg` | Vector; text stays editable |
-| `--png` | `.png` | Rendered at 3× resolution, good enough for print |
+| `--png` | `.png` | 3× resolution, sharp enough to print |
 | `--pdf` | `.pdf` | Vector; text stays editable |
-| `--html` | `.html` | An [interactive page](interactive.md) that shows each step's code |
+| `--html` | `.html` | A [web page](interactive.md) that shows each step's code |
 
 ## Light and dark themes
 
-Pick a theme for everything that isn't a line (the background, stations, labels and icons):
+A theme sets the color of everything except the lines: the background, stations, labels and icons. Set it in the spec:
 
 ```yaml
 theme: dark
 ```
 
-or set it on the command line, which wins over the spec:
+Or on the command line, which wins if both are set:
 
 ```shell
-slitherflow render my-pipeline_subway.yaml --theme dark --png
+slitherflow my-pipeline_subway.yaml --theme dark --png
 ```
 
 === "light (default)"
@@ -33,34 +33,42 @@ slitherflow render my-pipeline_subway.yaml --theme dark --png
 
 | Theme | What it does |
 |---|---|
-| `light` | Dark text on white. The default. |
-| `dark` | Light text on GitHub's dark background. PNG and PDF come out dark too. |
-| `auto` | Follows the viewer's light or dark setting, in a browser or on GitHub. Only the SVG can switch; PNG and PDF come out light. |
+| `light` | Dark text on white (the default) |
+| `dark` | Light text on GitHub's dark background |
+| `auto` | Matches the viewer's own light or dark setting. Only the SVG can do this, so PNG and PDF come out light |
 
-Use `auto` for a map in a README or on a website, so it matches the page around it. On GitHub, show the SVG rather than the PNG:
+`auto` is best for a README or website, because the map matches the page around it. Use the SVG there, not the PNG:
 
 ```markdown
 ![My pipeline](docs/my-pipeline_subway.svg)
 ```
 
 !!! note
-    The last colour in the default `okabe-ito` palette is black, which doesn't show up on a dark background. On a dark map with eight or more lines, give that line its own `color`, or pick another [palette](editing.md#change-colours).
+    The eighth color in the default palette is black, which you can't see on a dark background. If a dark map has eight or more lines, give that one its own `color`, or pick another [palette](editing.md#change-colors).
 
 ## Portrait maps
 
-Add `orientation: portrait` to the spec, or pass `--portrait` to `render`, `auto` or `preview`, and the map runs down the page instead of across it. This suits a single journal column, a poster or a phone screen. Nothing else in the spec changes meaning:
+Portrait maps run down the page instead of across it, which suits a journal column, a poster or a phone. Add `orientation: portrait` to the spec, or use `--portrait` on the command line.
 
-- `x` is still the position along the map, which is now downwards.
-- A negative `row` is still "above" the trunk, which is now to its left. Labels sit beside stations instead of above or below them.
-- An output icon's `dx` and `dy` are on the page: `dx` moves it right and `dy` moves it down.
+Your spec still works, but think of it as turned on its side:
 
-Labels beside stations are wider than they are tall, so stations sit closer together (`spacing: 110`, `branch_spacing: 100`) and rows further apart: at least `row_height: 230` per row, and more where wide labels face each other across the gap. Because rows are so far apart, lines don't change rows at 45° as they do in landscape, which would leave long empty diagonals. Instead, trunk lines, branches, joining lines and feeds cross straight over to their row with rounded 90° turns. A label moves to the other side of its line when something meets its station, and a station is pushed further down if a line crossing the rows would run through it. When lines meet a station on both sides, the one on its label's side crosses a little before or after the station and comes in with a short 45° leg. Trunk stations don't get this yet: if a line and a feed leave a trunk station on opposite sides, one of them crosses its label, and the overlap check says so.
+- `x` is how far down the map a station is.
+- Rows above the trunk are now to its left, and rows below it to its right.
+- `label: above` puts a label on the left, and `label: below` on the right.
+- An output icon's `dx` and `dy` still mean right and down on the page.
 
-A spec tuned for landscape may need retuning: remove its `x` values and output `dx`/`dy` nudges first, and see what the automatic layout does. Busy maps can still need a hand where branches, feeds and output icons crowd each other; the overlap check lists anything that collides.
+If you've already tuned the map for landscape, remove its `x` values and the `dx` and `dy` nudges first, and see what slitherFlow does by itself. Busy maps may still need some help, and the overlap check tells you where.
+
+??? info "How portrait maps are spaced"
+    Labels sit beside the stations, and they're wider than they are tall. So stations are closer together than on a landscape map (`spacing: 110`, `branch_spacing: 100`) and rows are further apart (`row_height: 230`, or more where wide labels face each other).
+
+    Lines change rows with rounded 90° turns, not at 45°, which would leave long empty diagonals. If a line would run through a station, the station moves down. If something meets a station on its label's side, the label moves to the other side. When both sides are taken, one line comes in slightly before or after the station, with a short 45° leg.
+
+    Trunk stations can't do that last part yet. If a line and a feed leave a trunk station on opposite sides, one of them crosses its label, and the overlap check reports it.
 
 ![The CUT&RUN map drawn in portrait](../examples/portrait/cutrun_portrait.png){ width="520" }
 
-This is [`examples/portrait/cutrun_portrait.yaml`](https://github.com/mikemartinez99/slitherFlow/blob/main/examples/portrait/cutrun_portrait.yaml): the CUT&RUN spec with `orientation: portrait`, without the pinned `x` values and the output nudge (`dy`) it had for landscape.
+This is [`examples/portrait/cutrun_portrait.yaml`](https://github.com/mikemartinez99/slitherFlow/blob/main/examples/portrait/cutrun_portrait.yaml), the CUT&RUN map with its landscape `x` values and nudges removed.
 
 Portrait maps were contributed by [Tom Willis](https://github.com/twillis209) in [#15](https://github.com/mikemartinez99/slitherFlow/pull/15).
 

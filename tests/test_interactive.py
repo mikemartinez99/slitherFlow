@@ -9,7 +9,7 @@ import yaml
 
 import slitherflow
 from slitherflow.cli import main
-from slitherflow.interactive import files_outside, highlight, rule_sources, source_link
+from slitherflow.page import files_outside, highlight, rule_sources, source_link
 
 SNAKEFILE = '''\
 include: "rules/align.smk"
@@ -585,7 +585,7 @@ def test_wrapped_code_gives_back_exactly_what_was_written(project, awkward):
     """Each line is a block with its indent hidden (so long lines wrap under it); the text, as Copy code reads it,
     must still be the code exactly, and every line's highlight spans must be closed within it."""
     from html import unescape
-    from slitherflow.interactive import highlight, wrapped
+    from slitherflow.page import highlight, wrapped
     codes = [r["code"] for r in awkward.values()] + [SNAKEFILE, ALIGN, TRICKY, '  x = """a\n\n   b"""\n\ty\n']
     for code in codes:
         html = wrapped(highlight(code))
@@ -597,7 +597,7 @@ def test_wrapped_code_gives_back_exactly_what_was_written(project, awkward):
 
 
 def test_a_line_is_indented_by_its_own_leading_spaces(project):
-    from slitherflow.interactive import highlight, wrapped
+    from slitherflow.page import highlight, wrapped
     html = wrapped(highlight('rule a:\n    shell: "x"\n'))
     assert '<span class="sf-ln" style="--i:4ch"><span class="sf-ind">    </span><span class="k">shell</span>' in html
     assert 'white-space: pre-wrap' in slitherflow.draw(SPEC).html(project)

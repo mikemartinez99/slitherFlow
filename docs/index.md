@@ -2,87 +2,29 @@
 
 **Subway maps for Snakemake pipelines.**
 
-slitherFlow turns a Snakemake pipeline into a subway-map figure, in the style of the nf-core pipeline diagrams. It reads your pipeline's rule graph, writes a first draft of the map as a YAML file, and draws it as an SVG (plus PNG or PDF if you want them). You then edit the YAML until the map is to your liking.
+slitherFlow draws a Snakemake pipeline as a subway map, like the nf-core pipeline diagrams. It reads your pipeline's rule graph and writes a first draft of the map as a YAML file. You edit that file, to rename steps, move lines or add output files, and draw the map again until it looks right.
 
 [![Subway map of the GDSC miRNA-seq pipeline: isomiR, alignment, QC, UMI and spike-in lines run from the input FASTQ to a MultiQC report](examples/mirnaseq/mirnaseq.png)](examples/mirnaseq/mirnaseq.png)
 
 *The [GDSC miRNA-seq pipeline](https://github.com/Dartmouth-Data-Analytics-Core/GDSC-miRNAseq-analysis-pipeline), drawn with slitherFlow. Click to enlarge.*
 
-## What slitherFlow does
-
-<div class="grid cards" markdown>
-
-- **Drafts the map for you**
-
-    ---
-
-    From your pipeline's rule graph, with no setup.
-
-- **Shows every optional step**
-
-    ---
-
-    With [`--scan`](guide/drafting.md#show-every-optional-step) or whatever your pipeline config passes.
-
-- **Keeps maps as plain YAML**
-
-    ---
-
-    So the map is fully flexible and [customizable](guide/editing.md).
-
-- **Writes SVG, PNG, and PDF**
-
-    ---
-
-    With fully editable vector text.
-
-- **Draws light or dark maps**
-
-    ---
-
-    Or an SVG that [follows the viewer's setting](guide/output.md#light-and-dark-themes), for READMEs and websites.
-
-- **Previews as you edit**
-
-    ---
-
-    A [live view](guide/editing.md#edit-with-a-live-preview) in your browser that redraws every time you save the YAML.
-
-- **Shows the code behind each step**
-
-    ---
-
-    An [interactive page](guide/interactive.md) where pointing at a station shows its Snakemake rule.
-
-- **Works from Python**
-
-    ---
-
-    [Draw maps in a notebook](guide/python.md) and see them inline.
-
-</div>
-
-## In four commands
+## Try it
 
 ```shell
 pixi global install -c conda-forge -c bioconda --git https://github.com/mikemartinez99/slitherFlow.git --expose slitherflow
-slitherflow auto /path/to/my-pipeline --png        # draft a map
-slitherflow preview my-pipeline_subway.yaml        # edit the YAML with a live view in your browser
-slitherflow render my-pipeline_subway.yaml --png   # draw the final map
+slitherflow /path/to/my-pipeline --png       # draft a map
+slitherflow my-pipeline_subway.yaml --png    # draw it again after editing the YAML
 ```
 
-No pixi? See [Installation](installation.md) for installing with pip.
+If you don't use pixi, you can [install with pip](installation.md#with-pip). The [quick start](quickstart.md) goes through these steps, and has an example to try if you don't have a pipeline to hand.
 
-## Where to next
+## What you can do with it
 
-<div class="grid cards" markdown>
+- [Edit the draft](guide/editing.md): rename steps, add tools and output files, change colors, connect lines.
+- [Include optional steps](guide/drafting.md#show-every-optional-step) that your config switches off.
+- [Save it](guide/output.md) as SVG, PNG or PDF, in light or dark, across the page or down it.
+- [Make a web page](guide/interactive.md) that shows the Snakemake rule behind each station.
+- [Watch a run](guide/live.md) on the map while it happens, on your computer or an HPC. New in 1.4, contributed by [Tom Willis](https://github.com/twillis209) in [#17](https://github.com/mikemartinez99/slitherFlow/pull/17).
+- [Work in a notebook](guide/python.md), where maps show up under the cell.
 
-- **[Get started](installation.md)**: install slitherFlow and draw your first map.
-- **[Drafting the map](guide/drafting.md)**: where the rule graph comes from, `--scan`, and how the draft is built.
-- **[Editing the map](guide/editing.md)**: rename steps, add tools and outputs, connect lines, change colours.
-- **[Output formats](guide/output.md)**: PNG and PDF, dark mode, portrait maps, maps in a README.
-- **[Interactive page](guide/interactive.md)**: a page where pointing at a station shows its Snakemake rule.
-- **[Follow a run live](guide/live.md)**: watch a running Snakemake pipeline, on this computer or a cluster, on its map.
-- **[Reference](reference/cli.md)**: every command, option and YAML key.
-
-</div>
+Every command, option and YAML key is listed under [Commands](reference/cli.md) and [Spec reference](reference/spec.md).
