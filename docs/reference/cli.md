@@ -5,6 +5,7 @@ slitherflow auto    PROJECT [-o map.svg]   [--scan [--compare] | --rulegraph FIL
 slitherflow draft   PROJECT [-o spec.yaml] [--scan [--compare] | --rulegraph FILE.dot] [--palette NAME] [-- SNAKEMAKE ARGS]
 slitherflow render  SPEC    [-o map.svg]   [--palette NAME] [--theme THEME] [--portrait] [--png] [--pdf] [--strict]
 slitherflow preview SPEC    [--palette NAME] [--theme THEME] [--portrait] [--port N] [--no-browser]
+slitherflow live    SPEC    [--project DIR] --log LOG [--scheduler auto|slurm|none] [--queue-interval SECONDS] [--palette NAME] [--theme THEME] [--portrait] [--port N] [--no-browser]
 slitherflow --version
 ```
 
@@ -14,6 +15,7 @@ slitherflow --version
 | `draft` | Only writes the draft spec |
 | `render` | Renders a YAML spec |
 | `preview` | Opens a live view of a spec in your browser, redrawn every time you save it (see [below](#live-preview-preview)) |
+| `live` | Follows a running Snakemake pipeline on its map, in your browser (see [below](#live-run-map-live)) |
 
 ## Getting the rule graph (`auto`, `draft`)
 
@@ -63,3 +65,18 @@ slitherflow --version
 
 Press Ctrl-C to stop it. The preview never writes any files: run `render` when you're happy with the map.
 
+## Live run map (`live`)
+
+`slitherflow live SPEC --log LOG` serves the map on your own computer (at `http://127.0.0.1:8000/`), opens it in your browser and follows a Snakemake run on it. See [Follow a run live](../guide/live.md).
+
+| Option | Meaning |
+|---|---|
+| `--log LOG` | The run's log: a file, `latest` (the newest `.snakemake/log/*.snakemake.log` in the project), or `ssh://[user@]host[:port]/path` to a log file or a pipeline folder on another computer (`ssh://host/~/path` is under its home folder) |
+| `--project DIR` | The Snakemake project to take rule code from (default: the spec's folder) |
+| `--scheduler auto\|slurm\|none` | `slurm` tells queued jobs from running ones with `squeue`. `auto` (default) uses it if the log has a `SLURM run ID:` line |
+| `--queue-interval SECONDS` | Seconds between `squeue` calls (default: 20; values below 15 are raised to 15) |
+| `--palette NAME`, `--theme THEME`, `--portrait` | As for `render` |
+| `--port N` | The port to use (default: 8000, or any free port if 8000 is taken) |
+| `--no-browser` | Don't open a browser; just print the address |
+
+`--log` is required. Press Ctrl-C to stop. `live` only watches the run: it writes no files.
