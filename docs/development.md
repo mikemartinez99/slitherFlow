@@ -26,7 +26,13 @@ The tests don't need Snakemake or rsvg-convert. They check that:
 - the dark and auto themes only change colors;
 - the parts of the code stay separate: drawing a map never loads the code for `slitherflow live`.
 
-If you change how maps are drawn on purpose, re-render the examples (see [Rebuild the examples](examples.md#rebuild-the-examples)), look at the new images, and commit them along with your change. The same tests run on GitHub for every push, on Linux, macOS and Windows, with Python 3.9 and 3.14.
+If you change how maps are drawn on purpose, re-render the examples (see [Rebuild the examples](examples.md#rebuild-the-examples)), look at the new images, and commit them along with your change. The same tests run on GitHub for every pull request, and every push to `main`, on Linux, macOS and Windows, with Python 3.9 and 3.14.
+
+They also measure how much of the Python code the tests run, and send it to [Codecov](https://codecov.io/gh/mikemartinez99/slitherFlow). To see it yourself, with the lines each file misses in `coverage.xml`:
+
+```shell
+pixi run -e test-py314 coverage
+```
 
 ## Building these docs
 

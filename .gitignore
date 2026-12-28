@@ -3,6 +3,8 @@
 .pytest_cache/
 __pycache__/
 build/
+.coverage
+coverage.xml
 .DS_Store
 
 # MkDocs build output

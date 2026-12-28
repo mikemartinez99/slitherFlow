@@ -5,9 +5,10 @@
 ![Version 1.4](https://img.shields.io/badge/version-1.4-009E73)
 ![Actively developing](https://img.shields.io/badge/Actively%20developing-009E73)
 [![tests](https://github.com/mikemartinez99/slitherFlow/actions/workflows/tests.yml/badge.svg)](https://github.com/mikemartinez99/slitherFlow/actions/workflows/tests.yml)
+[![codecov](https://codecov.io/gh/mikemartinez99/slitherFlow/graph/badge.svg)](https://codecov.io/gh/mikemartinez99/slitherFlow)
 [![docs](https://img.shields.io/badge/docs-online-0072B2)](https://mikemartinez99.github.io/slitherFlow/)
 [![Pixi](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/prefix-dev/pixi/main/assets/badge/v0.json)](https://pixi.sh)
-[![License: MIT](https://img.shields.io/github/license/mikemartinez99/slitherFlow)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-0072B2)](LICENSE)
 
 slitherFlow draws a Snakemake pipeline as a subway map, like the nf-core pipeline diagrams. It reads your pipeline's rule graph and writes a first draft of the map as a YAML file. You edit that file, to rename steps, move lines or add output files, and draw the map again until it looks right.
 
