@@ -1,0 +1,166 @@
+Building DAG of jobs...
+Using shell: /bin/bash
+Provided cluster nodes: 4
+Job stats:
+job         count    min threads    max threads
+--------  -------  -------------  -------------
+align           2              2              2
+all             1              1              1
+manifest        1              1              1
+report          1              1              1
+strip           2              1              1
+umis            2              1              1
+total           9              1              2
+
+Select jobs to execute...
+
+[Mon Dec 28 11:45:48 2026]
+Job 8: Writing the manifest
+Reason: Missing output files: manifest.txt
+
+[Mon Dec 28 11:45:48 2026]
+
+group job sample (jobs in lexicogr. order):
+
+    [Mon Dec 28 11:45:48 2026]
+    Job 5: 
+        Aligning: b
+        with 2 threads
+        
+    Reason: Missing output files: align/b.txt; Input files updated by another job: umi/b.txt
+
+
+    [Mon Dec 28 11:45:48 2026]
+    Job 7: Collating b stats
+    Reason: Missing output files: strip/b.txt
+
+
+    [Mon Dec 28 11:45:48 2026]
+    Job 6: Collating b stats
+    Reason: Missing output files: umi/b.txt; Input files updated by another job: strip/b.txt
+
+Submitted group job b896af23-53d2-5feb-b3b7-395d60acc623 with external jobid '751229616'.
+[Mon Dec 28 11:45:48 2026]
+
+group job sample (jobs in lexicogr. order):
+
+    [Mon Dec 28 11:45:48 2026]
+    Job 2: 
+        Aligning: a
+        with 2 threads
+        
+    Reason: Missing output files: align/a.txt; Input files updated by another job: umi/a.txt
+
+
+    [Mon Dec 28 11:45:48 2026]
+    Job 4: Collating a stats
+    Reason: Missing output files: strip/a.txt
+
+
+    [Mon Dec 28 11:45:48 2026]
+    Job 3: Collating a stats
+    Reason: Missing output files: umi/a.txt; Input files updated by another job: strip/a.txt
+
+Submitted group job fb0d1f97-3048-5f8c-a12f-786751d52abd with external jobid '751432772'.
+[Mon Dec 28 11:45:48 2026]
+Finished job 8.
+1 of 9 steps (11%) done
+[Mon Dec 28 11:45:58 2026]
+Error in group job sample:
+    [Mon Dec 28 11:45:58 2026]
+        Error in rule align:
+            jobid: 5
+            output: align/b.txt
+            shell:
+        touch align/b.txt
+        (one of the commands exited with non-zero exit code; note that snakemake uses bash strict mode!)
+            cluster_jobid: 751229616
+    
+    [Mon Dec 28 11:45:58 2026]
+        Error in rule umis:
+            jobid: 6
+            output: umi/b.txt, umi/b.tmp
+            log: logs/umi_b.log (check log file(s) for error message)
+            shell:
+        
+        # a comment, then a blank line
+
+        if [ b = b ] && [ ! -e tried ]; then touch tried; exit 1; fi
+        touch umi/b.txt umi/b.tmp
+    
+        (one of the commands exited with non-zero exit code; note that snakemake uses bash strict mode!)
+            cluster_jobid: 751229616
+    
+    [Mon Dec 28 11:45:58 2026]
+        Error in rule strip:
+            jobid: 7
+            output: strip/b.txt
+            shell:
+        touch strip/b.txt
+        (one of the commands exited with non-zero exit code; note that snakemake uses bash strict mode!)
+            cluster_jobid: 751229616
+    
+Error executing group job sample on cluster (jobid: b896af23-53d2-5feb-b3b7-395d60acc623, external: 751229616, jobscript: /work/.snakemake/tmp.jlw9kbu5/snakejob.sample.b896af23-53d2-5feb-b3b7-395d60acc623.sh). For error details see the cluster log and the log files of the involved rule(s).
+Removing output files of failed job strip since they might be corrupted:
+strip/b.txt
+Trying to restart job b896af23-53d2-5feb-b3b7-395d60acc623.
+Select jobs to execute...
+[Mon Dec 28 11:45:58 2026]
+
+group job sample (jobs in lexicogr. order):
+
+    [Mon Dec 28 11:45:58 2026]
+    Job 5: 
+        Aligning: b
+        with 2 threads
+        
+    Reason: Missing output files: align/b.txt; Input files updated by another job: umi/b.txt
+
+
+    [Mon Dec 28 11:45:58 2026]
+    Job 7: Collating b stats
+    Reason: Missing output files: strip/b.txt
+
+
+    [Mon Dec 28 11:45:58 2026]
+    Job 6: Collating b stats
+    Reason: Missing output files: umi/b.txt; Input files updated by another job: strip/b.txt
+
+Submitted group job b896af23-53d2-5feb-b3b7-395d60acc623 with external jobid '754379809'.
+[Mon Dec 28 11:45:58 2026]
+Finished job 4.
+[Mon Dec 28 11:45:58 2026]
+Finished job 3.
+[Mon Dec 28 11:45:58 2026]
+Finished job 2.
+4 of 9 steps (44%) done
+[Mon Dec 28 11:46:08 2026]
+Finished job 7.
+[Mon Dec 28 11:46:08 2026]
+Finished job 6.
+[Mon Dec 28 11:46:08 2026]
+Finished job 5.
+7 of 9 steps (78%) done
+Select jobs to execute...
+
+[Mon Dec 28 11:46:08 2026]
+Job 1: Reporting
+Reason: Missing output files: report.txt; Input files updated by another job: manifest.txt, align/a.txt, align/b.txt
+
+Submitted job 1 with external jobid '7565715996'.
+[Mon Dec 28 11:46:18 2026]
+Finished job 1.
+8 of 9 steps (89%) done
+Select jobs to execute...
+
+[Mon Dec 28 11:46:18 2026]
+localrule all:
+    input: report.txt
+    jobid: 0
+    reason: Input files updated by another job: report.txt
+    resources: mem_mb=1000, disk_mb=1000, tmpdir=/tmp
+
+[Mon Dec 28 11:46:18 2026]
+Finished job 0.
+9 of 9 steps (100%) done
+Complete log: .snakemake/log/2026-12-28T114548.250441.snakemake.log

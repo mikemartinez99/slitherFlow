@@ -2,32 +2,107 @@
 
 `slitherflow live` shows a Snakemake run on your map as it happens. Stations fill in as their jobs finish, and a box in the corner counts what's done, running, queued and failed.
 
-It only watches. It reads Snakemake's log, and on SLURM it also asks the scheduler about your jobs. It doesn't change your pipeline or install anything on the cluster, and you run Snakemake the way you always do.
+[![A bulk RNA-seq run partway through: finished stations are green, running ones glow amber, and the box says how many of the 22 jobs are done](../examples/live/rnaseq_live.png)](../examples/live/rnaseq_live.png)
 
-## Follow a run on this computer
+It only watches. You run Snakemake the way you always do, and you can start or stop slitherFlow at any point without affecting the run.
 
-You need a map first, so [draw one](../quickstart.md) if you haven't. Start your pipeline, then run this in another terminal:
+- [On your own computer](#on-your-own-computer)
+- [On an HPC](#on-an-hpc)
 
-```shell
-slitherflow live my-pipeline_subway.yaml --log latest --project ~/my-pipeline
-```
+*The live run map was contributed by [Tom Willis](https://github.com/twillis209) in [#17](https://github.com/mikemartinez99/slitherFlow/pull/17).*
 
-- `--log latest` follows the newest log in the pipeline's `.snakemake/log` folder. You can also give it a particular log file.
-- `--project` is the pipeline's folder. Without it, slitherFlow uses the folder the YAML file is in.
+## On your own computer
 
-You can start it partway through a run, and it will catch up. It follows one run at a time, so run the command again for the next one. Press Ctrl-C to stop.
-
-If port 8000 doesn't suit you, choose another with `--port N`. `--no-browser` prints the address without opening it.
-
-## Follow a run on a cluster
-
-If you can `ssh` to the cluster, you can follow a run there from your own computer:
+**1. Draw a map** of your pipeline, if you don't have one yet:
 
 ```shell
-slitherflow live my-pipeline_subway.yaml --log ssh://cluster/path/to/pipeline
+cd /path/to/my-pipeline
+slitherflow .
 ```
 
-After the host name comes the path of the pipeline's folder, or of one log file. For a path in your home folder on the cluster, use `~`, as in `ssh://cluster/~/my-pipeline`.
+This writes `my-pipeline_subway.yaml`, named after the folder.
+
+**2. Start your pipeline** as usual.
+
+**3. In a second terminal, follow it** from the same folder:
+
+```shell
+slitherflow live my-pipeline_subway.yaml --log latest
+```
+
+The page opens in your browser. Press Ctrl-C to stop watching.
+
+`--log latest` follows the newest run in `.snakemake/log`. When you start another run, the page moves on to it once that run lists its jobs. To stay on one run, give its log file instead.
+
+??? info "If the map isn't in the pipeline's folder"
+    Add `--project /path/to/my-pipeline`. slitherFlow looks there for the log and for the code behind each station.
+
+## On an HPC
+
+Run slitherFlow on the cluster, next to your pipeline, and open the page in the browser on your own computer.
+
+**1. Install slitherFlow on the cluster.** You only do this once. Activate the environment you run Snakemake from, then:
+
+```shell
+pip install git+https://github.com/mikemartinez99/slitherFlow.git
+```
+
+??? info "If you can't install into that environment, or you're short of space"
+    Put slitherFlow in a folder of its own. It takes about 1 MB, and uses the PyYAML that comes with Snakemake:
+
+    ```shell
+    python -m pip install --no-cache-dir --no-deps --target ~/slitherflow git+https://github.com/mikemartinez99/slitherFlow.git
+    export PYTHONPATH=~/slitherflow
+    ```
+
+    Then write `python -m slitherflow` wherever this page says `slitherflow`. Run the `export` line again each time you log in.
+
+**2. Draw the map** from your pipeline's folder:
+
+```shell
+cd /path/to/my-pipeline
+slitherflow .
+```
+
+**3. Submit your pipeline** as usual, for example with `sbatch job.script.sh`. Wait until the job is running and Snakemake has started its log.
+
+**4. Follow it** from the same folder. Note the name `hostname` prints, because you need it in the next step:
+
+```shell
+hostname
+slitherflow live my-pipeline_subway.yaml --log latest --port 8765 --no-browser
+```
+
+**5. On your own computer, open a tunnel** to that machine in a new terminal:
+
+```shell
+ssh -N -L 8765:127.0.0.1:8765 your-username@machine-name
+```
+
+Put the name from step 4 in place of `machine-name`. After you log in, nothing more is printed. That's normal, so leave it open.
+
+**6. Open <http://127.0.0.1:8765>** in your browser.
+
+Leave both terminals open while you watch. Closing them doesn't stop your pipeline.
+
+??? info "If the page doesn't open, or looks wrong"
+    - **The page doesn't open.** The tunnel has to go to the same machine slitherFlow is running on, so check the name from step 4. If the short name doesn't connect, use the full one, such as `login1.cluster.example.edu`.
+    - **The port is different.** If 8765 is taken, slitherFlow picks another and prints it. Use that number in steps 5 and 6.
+    - **It shows an old run.** The new one hasn't listed its jobs yet. The page moves on to it by itself when it does.
+    - **Waiting jobs show as running.** See [Queued and running jobs on SLURM](#queued-and-running-jobs-on-slurm).
+
+??? info "Who else can see the page"
+    The page is only served on the machine slitherFlow runs on. On a shared login node, other people logged in to it could open the page while it's running, and it includes your rules' code. If that matters, follow the run from your own computer instead, as below.
+
+### Without installing anything on the cluster
+
+If slitherFlow is on your own computer, it can read the cluster's log over `ssh`. You need the map and a copy of the pipeline's code on your computer too:
+
+```shell
+slitherflow live my-pipeline_subway.yaml --log ssh://cluster/path/to/pipeline --project ~/my-pipeline
+```
+
+After the host name comes the path of the pipeline's folder on the cluster, or of one log file. For a folder, it follows the newest run when you start it, so run the command again for the next one. For a path in your home folder there, use `~`, as in `ssh://cluster/~/my-pipeline`. `--project` is the copy on your computer.
 
 `cluster` here is a name from your `~/.ssh/config`:
 
@@ -75,6 +150,8 @@ A dot runs along the line each time a job finishes. The dots follow the lines on
 ??? info "Job groups"
     If you use [job groups](https://snakemake.readthedocs.io/en/stable/executing/grouping.html), stations in the same group get the same lettered badge, and pointing at one highlights the others. The box counts each group's cluster jobs.
 
+    If the log lists a group's jobs, they all show as running from when the group is submitted until it ends, because the log doesn't say which one it has got to. For the same reason, Details can't time them one by one.
+
     slitherFlow learns the groups as the run goes. Snakemake doesn't say how many group jobs there will be, so there's no total. SLURM also shortens long lists of rules, so until a group's jobs finish, a panel may say "and maybe others".
 
 ## The buttons in the box
@@ -107,6 +184,8 @@ Snakemake's log says which jobs were submitted, but not which have started, so s
 If `squeue` can't be run, the box says so and counts submitted jobs instead. `--scheduler none` turns it off, and `--scheduler slurm` turns it on even if the log doesn't mention SLURM. Other schedulers aren't supported, so with those you'll see submitted jobs too.
 
 A job group is one SLURM job, so it counts once.
+
+This needs Snakemake 8 or later with its SLURM plugin. If you submit jobs with your own `sbatch` command, as in `--cluster "sbatch ..."` on Snakemake 7, slitherFlow can't match them to the queue. Jobs still waiting then show as running, and each job in a group is counted. `squeue --me` shows what's really running.
 
 ## Job details
 
@@ -160,6 +239,9 @@ Click **Filter** and type a sample's name, or any other wildcard value. Each sta
 
 Values have to match in full, so `A` finds `sample=A` but not `sample=A_1`. Snakemake doesn't say in advance how many jobs each sample has, so until the run ends you'll see "at least" next to the totals.
 
+??? info "If your rules have a `message:`"
+    Snakemake then logs the message instead of the job's wildcards, so slitherFlow works them out from the names of the job's missing output files, or from the message if it includes them, as in `{wildcards.sample}`. It can't do that for a rule from a module, or for a job run for another reason, such as changed code, whose message doesn't name the sample. Filter leaves those jobs out.
+
 ??? info "If your SLURM log doesn't list wildcards"
     Some SLURM logs only show each job's log folder, such as `slurm_logs/rule_align/A_1/`. slitherFlow then takes the values from the folder's name, where it can't tell how they were joined, so `A_1`, `A` and `1` all match. Jobs inside a job group aren't listed separately in those logs, so the filter can't find them.
 
@@ -175,6 +257,15 @@ A bar under the map lets you play, pause, change the speed and drag to any point
 
 The log doesn't record the queue, so a replay can't show which jobs were queued, and it has no Details. On a big run, slow it down to see the dots move. Very long logs take a few seconds to load.
 
+## Which Snakemake versions work
+
+Snakemake 7 and later, with or without job groups and `message:` lines. We've tested it on real runs from 7.0 to 9.27.
+
+When a rule has a `message:`, Snakemake logs that instead of the rule's name. slitherFlow works out the rule from your pipeline's code, so `--project` has to be the pipeline's folder, even when you follow a run over `ssh`. If it can't tell, the box says how many jobs it couldn't place.
+
+??? info "Snakemake older than 7.8"
+    If two of your rules have exactly the same message, add `--reason` when you start Snakemake. Without it, these versions don't log enough to tell the two apart.
+
 <span id="what-it-cant-show"></span>
 
 ## What isn't on the map
@@ -182,5 +273,3 @@ The log doesn't record the queue, so a replay can't show which jobs were queued,
 - Rules that aren't on your map still count in the totals, and the box says how many jobs they have.
 - Rules from a Snakemake `module` show their progress but not their code.
 - The map's `footnote` is left off, since you wrote it for the finished figure.
-
-The live run map was contributed by [Tom Willis](https://github.com/twillis209) in [#17](https://github.com/mikemartinez99/slitherFlow/pull/17).

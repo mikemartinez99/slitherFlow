@@ -108,6 +108,46 @@ def test_open_log_latest(tmp_path):
     assert open_log("latest", str(tmp_path)).path == b
 
 
+def logs_in(folder, **texts):
+    """Logs named for their place in time, 1.snakemake.log first, written in that order."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, text in texts.items():
+        p = folder / f"{name[1:]}.snakemake.log"
+        p.write_text(text)
+        os.utime(p, (int(name[1:]),) * 2)
+    return folder
+
+
+DRAWN = "Building DAG of jobs...\n"         # all that drawing a map (snakemake --rulegraph) logs
+RUN = DRAWN + "Job stats:\njob  count\n"
+
+
+def test_latest_skips_the_log_that_drawing_a_map_leaves(tmp_path):
+    logs = logs_in(tmp_path / ".snakemake" / "log", _1=RUN, _2=RUN, _3=DRAWN)
+    log = open_log("latest", str(tmp_path))
+    assert log.path == logs / "2.snakemake.log" and log.read() == RUN.encode()
+
+
+def test_latest_moves_on_when_a_newer_run_lists_its_jobs(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(follow, "NEWER", 0)
+    logs = logs_in(tmp_path / ".snakemake" / "log", _1=RUN, _2=RUN, _3=DRAWN)
+    log = open_log("latest", str(tmp_path))
+    assert log.read() == RUN.encode() and log.read() == b""
+    logs_in(logs, _3=RUN + "3\n")
+    assert log.read() == (RUN + "3\n").encode() and log.path == logs / "3.snakemake.log"
+    assert "a newer run has started" in capsys.readouterr().out
+    with open(logs / "2.snakemake.log", "a") as f:          # the older one goes on: no going back to it
+        f.write("more\n")
+    assert log.read() == b"" and log.path == logs / "3.snakemake.log"
+
+
+def test_ssh_skips_the_log_that_drawing_a_map_leaves(fake_ssh, tmp_path, opened):
+    logs = logs_in(tmp_path / "proj dir" / ".snakemake" / "log", _1=RUN, _2=RUN, _3=DRAWN)
+    log = RemoteLog(f"ssh://h{tmp_path}/proj%20dir")
+    opened(log)
+    assert log.path == str(logs / "2.snakemake.log")
+
+
 def test_ssh_url_with_a_project_finds_the_newest_log(fake_ssh, remote_project, opened):
     proj, newest = remote_project
     log = RemoteLog(f"ssh://cluster{proj}")

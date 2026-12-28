@@ -34,7 +34,7 @@
   #sf-live-lines .ring.failed { stroke: #dc2626; }
   #sf-live-lines .shade { fill: none; stroke: var(--bg); stroke-opacity: 0.72; stroke-linecap: butt;
                     transition: stroke-dasharray 0.5s; }
-  #map svg > text { paint-order: stroke; stroke: var(--sf-halo, var(--bg)); stroke-width: 5px;
+  #map svg > text:not([fill="#ffffff"]) { paint-order: stroke; stroke: var(--sf-halo, var(--bg)); stroke-width: 5px;
                     stroke-linejoin: round; }      /* a halo: a line behind a label is masked round its letters */
   #sf-live-lines .token { stroke: var(--bg); stroke-width: 2.5; }
   @keyframes sf-pulse { 50% { stroke-opacity: 0.25; } }

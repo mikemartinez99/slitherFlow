@@ -1,0 +1,42 @@
+title: "DAC bulk RNA-seq pipeline"
+subtitle: "v2.0.3  ·  Snakemake  ·  test data, 3 samples"
+palette: okabe-ito
+input: {label: "Input", sublabel: "Paired-end reads", file: "FASTQ"}
+
+trunk:
+  stations:
+    - {name: "Trimming", tool: "cutadapt", rule: trimming}
+    - {name: "rRNA removal", tool: "RiboDetector", rule: ribodetector}
+    - {name: "Alignment", tool: "HISAT2", rule: alignment}
+  lines: [dedup, counts, stats]
+
+lines:
+  dedup:
+    name: "Duplicates & RNA metrics"
+    row: -1
+    to: terminus
+    stations:
+      - {name: "Mark duplicates", tool: "Picard", rule: picard_markdup}
+      - {name: "RNA-seq metrics", tool: "Picard", rule: picard_collectmetrics}
+  counts:
+    name: "Gene counts"
+    row: 0
+    to: terminus
+    stations:
+      - {name: "Count reads", tool: "featureCounts", rule: featurecounts}
+      - {name: "PCA", tool: "DESeq2 · Python", rule: pca_plots}
+  stats:
+    name: "Alignment QC"
+    row: 1
+    to: terminus
+    stations:
+      - {name: "Alignment stats", tool: "samtools", rule: alignment_metrics}
+  ribo:
+    name: "rRNA report"
+    from: "rRNA removal"
+    row: -1.8
+    to: none
+    stations:
+      - {name: "rRNA summary", tool: "bash", rule: ribodetector_mqc_summary}
+
+terminus: {name: "MultiQC", sublabel: "QC report", file: "HTML", row: 0, rule: all}

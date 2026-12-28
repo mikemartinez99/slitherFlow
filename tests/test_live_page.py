@@ -13,13 +13,13 @@ import pytest
 import slitherflow
 from conftest import DATA
 from live_runlogs import LOCAL_RUN, SLURM_MESSAGES, SLURM_RUN
-from slitherflow.live.follow import LocalLog
+from slitherflow.live.follow import LocalLog, open_log
 from slitherflow.live.run import LiveRun
 from slitherflow.live.server import start_live_server
 from slitherflow.live.runstate import RunState
 from slitherflow.page import rule_sources
 from slitherflow.live.geometry import geometry, station_rules
-from slitherflow.live.page import frozen_page, live_page
+from slitherflow.live.page import LIVE_CSS, frozen_page, live_page
 
 # Three stations on one line, each naming its rule, as stations whose rules come from a module do.
 SPEC_WITH_RULE_KEYS = {
@@ -68,6 +68,12 @@ def test_the_live_page_keeps_the_html_page_and_adds_the_layer(project):
     page = live_page(m, project, rule_sources(project), geometry(m, rule_sources(project)))
     assert 'class="sf-hot"' in page and 'id="sf-run"' in page
     assert "</script>" not in json.dumps(geometry(m, {})).replace("</", "<\\/")
+
+
+def test_white_labels_on_file_icons_get_no_halo():      # in light mode it is white too, and hid "FASTQ"
+    m = slitherflow.draw({**SPEC_WITH_RULE_KEYS, "input": {"label": "Input", "file": "FASTQ"}}, theme="auto")
+    assert re.search(r'<text[^>]*fill="#ffffff"[^>]*>FASTQ<', m.svg)
+    assert '#map svg > text:not([fill="#ffffff"]) { paint-order: stroke' in LIVE_CSS
 
 
 def test_the_static_outputs_are_unchanged():
@@ -1381,3 +1387,19 @@ def test_running_stations_pulse_in_step(project):
     m, sources = slitherflow.draw(SPEC_WITH_RULE_KEYS), rule_sources(project)
     page = live_page(m, project, sources, geometry(m, sources))
     assert "a.startTime = 0" in page
+
+
+def test_the_page_starts_again_when_latest_moves_to_a_newer_run(tmp_path, monkeypatch):
+    monkeypatch.setattr("slitherflow.live.follow.NEWER", 0)
+    logs = tmp_path / ".snakemake" / "log"
+    logs.mkdir(parents=True)
+    stats = "Job stats:\njob    count\n-----  -----\ntrim   {0}\ntotal  {0}\n\n"
+    done = "rule trim:\n    jobid: 1\n\nFinished job 1.\n1 of 1 steps (100%) done\nComplete log: x\n"
+    (logs / "1.snakemake.log").write_text(stats.format(1) + done)
+    run = LiveRun(open_log("latest", tmp_path), RunState({"trim"}), "none", {"trim"})
+    run.step()
+    assert (run.snapshot()["done"], run.snapshot()["ended"]) == (1, "finished")
+    (logs / "2.snakemake.log").write_text(stats.format(3) + "rule trim:\n    jobid: 1\n\n")
+    run.step()
+    snap = run.snapshot()
+    assert (snap["done"], snap["total"], snap["running"], snap["ended"]) == (0, 3, 1, None)

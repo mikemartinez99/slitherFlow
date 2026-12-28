@@ -24,7 +24,7 @@ If you don't use pixi, you can [install with pip](installation.md#with-pip). The
 - [Include optional steps](guide/drafting.md#show-every-optional-step) that your config switches off.
 - [Save it](guide/output.md) as SVG, PNG or PDF, in light or dark, across the page or down it.
 - [Make a web page](guide/interactive.md) that shows the Snakemake rule behind each station.
-- [Watch a run](guide/live.md) on the map while it happens, on your computer or a cluster.
+- [Watch a run](guide/live.md) on the map while it happens, on your computer or an HPC. New in 1.4, contributed by [Tom Willis](https://github.com/twillis209) in [#17](https://github.com/mikemartinez99/slitherFlow/pull/17).
 - [Work in a notebook](guide/python.md), where maps show up under the cell.
 
 Every command, option and YAML key is listed under [Commands](reference/cli.md) and [Spec reference](reference/spec.md).

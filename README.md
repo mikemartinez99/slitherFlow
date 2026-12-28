@@ -2,7 +2,7 @@
 
 **Subway maps for Snakemake pipelines.**
 
-![Version 1.3](https://img.shields.io/badge/version-1.3-009E73)
+![Version 1.4](https://img.shields.io/badge/version-1.4-009E73)
 ![Actively developing](https://img.shields.io/badge/Actively%20developing-009E73)
 [![tests](https://github.com/mikemartinez99/slitherFlow/actions/workflows/tests.yml/badge.svg)](https://github.com/mikemartinez99/slitherFlow/actions/workflows/tests.yml)
 [![docs](https://img.shields.io/badge/docs-online-0072B2)](https://mikemartinez99.github.io/slitherFlow/)
@@ -20,7 +20,7 @@ Maps come out as SVG, PNG or PDF, in light or dark, across the page or down it. 
 
 - include the steps your config switches off, with [`--scan`](https://mikemartinez99.github.io/slitherFlow/guide/drafting/#show-every-optional-step)
 - make a [web page](https://mikemartinez99.github.io/slitherFlow/guide/interactive/) that shows the Snakemake rule behind each station
-- [watch a run](https://mikemartinez99.github.io/slitherFlow/guide/live/) move along the map, on your computer or a cluster
+- [watch a run](https://mikemartinez99.github.io/slitherFlow/guide/live/) move along the map, on your computer or an HPC
 
 ## Installation
 
@@ -63,6 +63,20 @@ slitherflow my-pipeline_subway.yaml --png    # after editing the YAML
 
 </details>
 
+## Follow a run live
+
+New in 1.4: watch a Snakemake run on your map as it happens. Start your pipeline, then run this from its folder:
+
+```shell
+slitherflow live my-pipeline_subway.yaml --log latest
+```
+
+[![A bulk RNA-seq run partway through, with finished stations in green and running ones in amber](examples/live/rnaseq_live.png)](examples/live/rnaseq_live.png)
+
+It works on an HPC too. The guide has the steps for [your own computer](https://mikemartinez99.github.io/slitherFlow/guide/live/#on-your-own-computer) and for [an HPC](https://mikemartinez99.github.io/slitherFlow/guide/live/#on-an-hpc).
+
+The live run map was contributed by [Tom Willis](https://github.com/twillis209) in [#17](https://github.com/mikemartinez99/slitherFlow/pull/17).
+
 ## Contributing
 
 ```shell
@@ -75,7 +89,7 @@ See [Development](https://mikemartinez99.github.io/slitherFlow/development/) for
 
 ## Citing slitherFlow
 
-> Martinez, M. (2026). *slitherFlow: subway maps for Snakemake pipelines* (Version 1.3.0) [Computer software]. https://github.com/mikemartinez99/slitherFlow
+> Martinez, M. (2026). *slitherFlow: subway maps for Snakemake pipelines* (Version 1.4.0) [Computer software]. https://github.com/mikemartinez99/slitherFlow
 
 The **Cite this repository** button in the sidebar gives the same reference as BibTeX and other formats.
 
@@ -95,7 +109,7 @@ Thank you to everyone who has added to slitherFlow:
     </td>
     <td align="center" valign="top" width="200">
       <a href="https://github.com/twillis209"><img src="https://github.com/twillis209.png?size=160" width="80" alt="Tom Willis"/><br/><b>Tom Willis</b></a><br/>
-      <sub>portrait maps (<a href="https://github.com/mikemartinez99/slitherFlow/pull/15">#15</a>), the interactive page (<a href="https://github.com/mikemartinez99/slitherFlow/pull/16">#16</a>) and live run map (<a href="https://github.com/mikemartinez99/slitherFlow/pull/17">#17</a>)</sub>
+      <sub>portrait maps (<a href="https://github.com/mikemartinez99/slitherFlow/pull/15">#15</a>), the interactive page (<a href="https://github.com/mikemartinez99/slitherFlow/pull/16">#16</a>) and the live run map (<a href="https://github.com/mikemartinez99/slitherFlow/pull/17">#17</a>)</sub>
     </td>
   </tr>
 </table>

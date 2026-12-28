@@ -1,0 +1,140 @@
+host: node-1
+Building DAG of jobs...
+Using shell: /bin/bash
+Provided remote nodes: 4
+Job stats:
+job         count
+--------  -------
+align           2
+all             1
+manifest        1
+report          1
+strip           2
+umis            2
+total           9
+
+Select jobs to execute...
+Execute 3 jobs...
+[Mon Dec 28 11:50:56 2026]
+Job 8: Writing the manifest
+Reason: Missing output files: manifest.txt
+[Mon Dec 28 11:50:56 2026] Group job sample (jobs in lexicogr. order):
+    [Mon Dec 28 11:50:56 2026]
+    Job 2: 
+            Aligning: a
+            with 2 threads
+        
+    Reason: Missing output files: align/a.txt; Input files updated by another job: umi/a.txt
+    [Mon Dec 28 11:50:56 2026]
+    Job 4: Collating a stats
+    Reason: Missing output files: strip/a.txt
+    [Mon Dec 28 11:50:56 2026]
+    Job 3: Collating a stats
+    Reason: Missing output files: umi/a.txt; Input files updated by another job: strip/a.txt
+Submitted group job fb0d1f97-3048-5f8c-a12f-786751d52abd with external jobid '7993124158'.
+[Mon Dec 28 11:50:56 2026] Group job sample (jobs in lexicogr. order):
+    [Mon Dec 28 11:50:56 2026]
+    Job 5: 
+            Aligning: b
+            with 2 threads
+        
+    Reason: Missing output files: align/b.txt; Input files updated by another job: umi/b.txt
+    [Mon Dec 28 11:50:56 2026]
+    Job 7: Collating b stats
+    Reason: Missing output files: strip/b.txt
+    [Mon Dec 28 11:50:56 2026]
+    Job 6: Collating b stats
+    Reason: Missing output files: umi/b.txt; Input files updated by another job: strip/b.txt
+Submitted group job b896af23-53d2-5feb-b3b7-395d60acc623 with external jobid '7994932335'.
+[Mon Dec 28 11:50:56 2026]
+Finished jobid: 8 (Rule: manifest)
+1 of 9 steps (11%) done
+Error in group sample
+    [Mon Dec 28 11:51:03 2026]
+    Error in rule align:
+        message: None
+        jobid: 5
+        input: umi/b.txt
+        output: align/b.txt
+        shell:
+            touch align/b.txt
+            (command exited with non-zero exit code)
+    [Mon Dec 28 11:51:03 2026]
+    Error in rule strip:
+        message: None
+        jobid: 7
+        output: strip/b.txt
+        shell:
+            touch strip/b.txt
+            (command exited with non-zero exit code)
+    [Mon Dec 28 11:51:03 2026]
+    Error in rule umis:
+        message: None
+        jobid: 6
+        input: strip/b.txt
+        output: umi/b.txt, umi/b.tmp
+        log: logs/umi_b.log (check log file(s) for error details)
+        shell:
+        
+            # a comment, then a blank line
+
+            if [ b = b ] && [ ! -e tried ]; then touch tried; exit 1; fi
+            touch umi/b.txt umi/b.tmp
+    
+            (command exited with non-zero exit code)
+[Mon Dec 28 11:51:03 2026]
+Finished jobid: 4 (Rule: strip)
+[Mon Dec 28 11:51:03 2026]
+Finished jobid: 3 (Rule: umis)
+[Mon Dec 28 11:51:03 2026]
+Finished jobid: 2 (Rule: align)
+4 of 9 steps (44%) done
+Removing temporary output umi/a.tmp.
+Removing output files of failed job strip since they might be corrupted:
+strip/b.txt
+Trying to restart job b896af23-53d2-5feb-b3b7-395d60acc623.
+Select jobs to execute...
+Execute 1 jobs...
+[Mon Dec 28 11:51:03 2026] Group job sample (jobs in lexicogr. order):
+    [Mon Dec 28 11:51:03 2026]
+    Job 5: 
+            Aligning: b
+            with 2 threads
+        
+    Reason: Missing output files: align/b.txt; Input files updated by another job: umi/b.txt
+    [Mon Dec 28 11:51:03 2026]
+    Job 7: Collating b stats
+    Reason: Missing output files: strip/b.txt
+    [Mon Dec 28 11:51:03 2026]
+    Job 6: Collating b stats
+    Reason: Missing output files: umi/b.txt; Input files updated by another job: strip/b.txt
+Submitted group job b896af23-53d2-5feb-b3b7-395d60acc623 with external jobid '802466604'.
+[Mon Dec 28 11:51:13 2026]
+Finished jobid: 7 (Rule: strip)
+[Mon Dec 28 11:51:13 2026]
+Finished jobid: 6 (Rule: umis)
+[Mon Dec 28 11:51:13 2026]
+Finished jobid: 5 (Rule: align)
+7 of 9 steps (78%) done
+Removing temporary output umi/b.tmp.
+Select jobs to execute...
+Execute 1 jobs...
+[Mon Dec 28 11:51:13 2026]
+Job 1: Reporting
+Reason: Missing output files: report.txt; Input files updated by another job: align/b.txt, align/a.txt, manifest.txt
+Submitted job 1 with external jobid '8039730595'.
+[Mon Dec 28 11:51:23 2026]
+Finished jobid: 1 (Rule: report)
+8 of 9 steps (89%) done
+Select jobs to execute...
+Execute 1 jobs...
+[Mon Dec 28 11:51:23 2026]
+localrule all:
+    input: report.txt
+    jobid: 0
+    reason: Input files updated by another job: report.txt
+    resources: tmpdir=/tmp
+[Mon Dec 28 11:51:23 2026]
+Finished jobid: 0 (Rule: all)
+9 of 9 steps (100%) done
+Complete log(s): /work/.snakemake/log/2026-12-28T115051.553599.snakemake.log

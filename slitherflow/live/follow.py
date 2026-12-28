@@ -10,12 +10,15 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlparse
 
 SSH = os.environ.get("SLITHERFLOW_SSH", "ssh").split()      # for testing without a cluster
 SHARE = os.name != "nt"         # Windows' OpenSSH has no ControlMaster: there, each command logs in on its own
 TIMEOUT = 30
+JOBS = "Job stats:"             # only a run with jobs to do logs this: drawing a map or a dry run leaves a log without it
+NEWER = 5                       # seconds between looks for a newer run
 
 
 def _decode(out):
@@ -101,9 +104,51 @@ class LocalLog:
         pass
 
 
+class LatestLog(LocalLog):
+    """The newest run in a folder of Snakemake logs. When a newer run lists its jobs, it moves on to that one: `path`
+    changes, and read() starts again from the top."""
+
+    def __init__(self, folder):
+        self.folder, self.runs, self.looked = Path(folder), set(), time.monotonic()
+        logs = self._newest_first()
+        if not logs:
+            sys.exit(f"no Snakemake log in {folder}; start the run first, or give --log")
+        super().__init__(next(filter(self._is_run, logs), logs[0]))
+
+    def _newest_first(self):
+        found = []
+        for p in self.folder.glob("*.snakemake.log"):
+            try:
+                found.append((p.stat().st_mtime, p))
+            except OSError:                              # deleted since it was listed
+                pass
+        return [p for _, p in sorted(found, reverse=True)]
+
+    def _is_run(self, path):
+        if path not in self.runs:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    if any(line.startswith(JOBS) for line in f):
+                        self.runs.add(path)
+            except OSError:
+                pass
+        return path in self.runs
+
+    def read(self):
+        if time.monotonic() - self.looked >= NEWER:
+            self.looked = time.monotonic()
+            # a log is named for when its run began, so two runs at once can't pull this back and forth
+            newer = [p for p in self.folder.glob("*.snakemake.log") if p.name > self.path.name]
+            run = next(filter(self._is_run, sorted(newer, reverse=True)), None)
+            if run:
+                self.path, self.offset = run, 0
+                print(f"a newer run has started: following {self}", flush=True)
+        return super().read()
+
+
 class RemoteLog:
     """A log on another computer: `ssh://[user@]host[:port]/path`, where the path is a log file (any name) or a
-    project folder (its newest log), and `/~/x` is `x` under the remote home. Uses your own ssh (config, keys, agent),
+    project folder (its newest run), and `/~/x` is `x` under the remote home. Uses your own ssh (config, keys, agent),
     through one shared connection, so a password or two-factor prompt comes once, in this terminal."""
 
     def __init__(self, url, backoff=2.0, settle=2.0):
@@ -129,11 +174,13 @@ class RemoteLog:
                                  "-o", "ControlPersist=600", "-o", "ServerAliveInterval=30"]
             project = path.rstrip("/") or "/"
             q = _remote(project)                         # also the login: one call decides file or folder
-            out = self.run(f"if test -d {q}; then echo D; ls -t {q}/.snakemake/log/*.snakemake.log 2>/dev/null"
-                           f" | head -1; elif test -e {q}; then echo F; fi").splitlines()
+            logs = f"ls -t {q}/.snakemake/log/*.snakemake.log 2>/dev/null"
+            out = self.run(f"if test -d {q}; then echo D; {logs} | while IFS= read -r f; do"
+                           f" if grep -q '^{JOBS}' \"$f\"; then echo \"$f\"; break; fi; done; {logs} | head -1;"
+                           f" elif test -e {q}; then echo F; fi").splitlines()
             if not out:
                 sys.exit(f"no such log or folder on {self.host}: {path}")
-            if out[0] == "D":                            # a pipeline folder: its newest Snakemake log
+            if out[0] == "D":                            # a pipeline folder: its newest run, else its newest log
                 path = "".join(out[1:2]).strip()
                 if not path:
                     sys.exit(f"no Snakemake logs in {project} on {self.host}")
@@ -287,14 +334,11 @@ class RemoteLog:
 
 
 def open_log(log, project):
-    """The source for --log: a file, `latest` (the project's newest), or ssh://..."""
+    """The source for --log: a file, `latest` (the project's newest run), or ssh://..."""
     if log.startswith("ssh:"):
         return RemoteLog(log)
     if log == "latest":
-        logs = list((Path(project) / ".snakemake" / "log").glob("*.snakemake.log"))
-        if not logs:
-            sys.exit(f"no Snakemake log in {Path(project) / '.snakemake' / 'log'}; start the run first, or give --log")
-        return LocalLog(max(logs, key=lambda p: p.stat().st_mtime))
+        return LatestLog(Path(project) / ".snakemake" / "log")
     if not Path(log).is_file():
         sys.exit(f"no such log file: {log}")
     return LocalLog(log)

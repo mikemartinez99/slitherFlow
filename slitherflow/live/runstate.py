@@ -248,7 +248,9 @@ class RunState:
         r = self._record(e["job"])
         r.update(rule=rule, started=None if e.get("group") else self.last, finished=None, done=False)
         named = read_wildcards(e.get("wildcards") or "")
-        if named:                                   # names, and whole values: better than a folder's pieces
+        if e.get("partial"):                        # some of them, from a message: the folder's pieces may add more
+            self._index(e["job"], named)
+        elif named:                                 # names, and whole values: better than a folder's pieces
             self.named.add(e["job"])
             self._index(e["job"], self.from_folder.pop(e["job"], ()), drop=True)
             self._index(e["job"], named)
@@ -376,6 +378,17 @@ class RunState:
 
     def _error(self, e, received):
         job = e["job"]
+        if e.get("jobs"):                       # a group whose jobs were listed when it started
+            if e["group"] in self.external:
+                self.submitted.pop(e["group"], None)
+                self.group_failed.add(self.external[e["group"]])
+            else:
+                self._drop_a_group(e["jobs"].values())
+            for job, rule in e["jobs"].items():
+                self.job_rule[job] = self.failed[job] = self.job_rule.get(job) or rule
+                self._record(job)["rule"] = self.job_rule[job]
+                self.running.discard(job)
+            return
         if e["rule"] is not None and job is not None:
             self.job_rule[job] = self.job_rule.get(job) or e["rule"]
             if job in self.jobs:

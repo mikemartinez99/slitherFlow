@@ -5,7 +5,7 @@ import time
 
 from .follow import TIMEOUT, LocalLog
 from .runlog import LogReader
-from .runstate import tune
+from .runstate import RunState, tune
 from .schedulers import FAILURES, Slurm, _why, make_scheduler, read_benchmarks
 
 QUIET = 3                                     # seconds with nothing new before a held log message is read as it is
@@ -23,20 +23,26 @@ class LiveRun:
     squeue cannot hold up /state). A lock guards the reader, state and scheduler; it is not held during poll."""
 
     def __init__(self, source, state, scheduler_kind, rules, queue_interval=20, names=None):
-        self.source, self.state, self.kind, self.rules = source, state, scheduler_kind, set(rules)
+        self.source, self.kind, self.rules = source, scheduler_kind, set(rules)
         self.queue_interval = max(queue_interval, 15)
-        self.reader = LogReader(names)
+        self.names, self.path = names, getattr(source, "path", None)
         self.lock = threading.Lock()
         self.wake, self.stop = threading.Event(), threading.Event()
         self.thread = None
+        self._now = -math.inf                            # the latest step
+        self._begin(state)
+
+    def _begin(self, state):
+        """Follow the source's log from its start, with nothing known of the run yet."""
+        self.state, self.reader = state, LogReader(self.names)
         self._usage, self._fetching = {}, {}             # rule -> (time, usage, note); rule -> Event while fetching
         self._tuning, self._tuning_busy = None, None     # the latest tuning report; an Event while one is made
         # Queue waits are timed only for jobs submitted after the log was caught up on: a file here is read whole at
         # once; one over ssh comes in pieces, so it is caught up at the first read that comes back empty
         self.state.late = max(60, 2 * self.queue_interval)
         self._had_data = False
-        self._now, self._data_at = -math.inf, None       # the latest step, and the latest that read something
-        if not isinstance(source, LocalLog):
+        self._data_at = None                             # the latest step that read something
+        if not isinstance(self.source, LocalLog):
             self.state.watching = math.inf
         self._make_scheduler(None)
 
@@ -52,6 +58,9 @@ class LiveRun:
                 now = math.nextafter(self._now, math.inf)    # steps; what a later one reads must count as later
             self._now = now
             data = self.source.read()
+            if getattr(self.source, "path", None) != self.path:      # `latest` has moved on to a newer run
+                self.path = self.source.path
+                self._begin(RunState(self.rules))
             events = self.reader.feed(data) if data else []
             if data:
                 self._data_at = now
